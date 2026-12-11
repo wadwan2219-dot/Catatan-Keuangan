@@ -146,14 +146,19 @@
 
           <!-- Password Input -->
           <div>
-            <label for="login-password" class="block text-xs font-semibold text-slate-300 mb-1.5">Kata Sandi</label>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="login-password" class="block text-xs font-semibold text-slate-300">Kata Sandi</label>
+              <button type="button" id="btn-open-forgot-password" class="text-[11px] font-semibold text-cyan-400 hover:text-cyan-300 transition-colors cursor-pointer">
+                Lupa sandi?
+              </button>
+            </div>
             <div class="relative">
               <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                 </svg>
               </span>
-              <input type="password" id="login-password" required placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
+              <input type="password" id="login-password" required placeholder="••••••••"
                      class="w-full pl-10 pr-10 py-2.5 rounded-xl bg-[#090f20]/90 border border-slate-700/80 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 transition-all font-medium">
               
               <!-- Eye Toggle Button -->
@@ -169,9 +174,13 @@
             </div>
           </div>
 
-          <!-- Submit Button -->
-          <button type="submit" class="w-full py-2.5 bg-gradient-to-r from-blue-600 via-blue-500 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-blue-500/35 transition-all transform active:scale-[0.98] cursor-pointer">
-            Masuk
+          <!-- Submit Button with Spinner -->
+          <button type="submit" id="btn-submit-login" class="w-full py-2.5 bg-gradient-to-r from-blue-600 via-blue-500 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-blue-500/35 transition-all transform active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2">
+            <svg id="btn-login-spinner" class="animate-spin w-4 h-4 text-white hidden" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+            </svg>
+            <span id="btn-login-text">Masuk</span>
           </button>
         </form>
 
@@ -300,6 +309,29 @@
           </button>
         </form>
 
+        <!-- 3. EMAIL VERIFICATION PANEL (Shown when Supabase Confirm Email is active) -->
+        <div id="panel-email-verification" class="hidden space-y-3.5 p-4 rounded-2xl bg-[#090f20]/95 border border-emerald-500/35 text-center animate-fade-in">
+          <div class="w-11 h-11 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 mx-auto flex items-center justify-center">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <div class="space-y-1">
+            <h3 class="text-sm font-bold text-white">Verifikasi Email Diperlukan</h3>
+            <p class="text-[11px] text-slate-300 leading-relaxed">
+              Kami telah mengirim tautan konfirmasi ke <strong id="verify-target-email" class="text-emerald-400 break-all"></strong>. Silakan buka kotak masuk (atau folder Spam) dan klik tautannya sebelum masuk.
+            </p>
+          </div>
+          <div class="space-y-2 pt-1">
+            <button type="button" id="btn-resend-verification" class="w-full py-2 px-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold transition-all cursor-pointer">
+              Kirim Ulang Email Verifikasi
+            </button>
+            <button type="button" id="btn-back-to-login" class="w-full py-2 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-all cursor-pointer">
+              Sudah Verifikasi? Masuk Sekarang
+            </button>
+          </div>
+        </div>
+
         <!-- Divider for Personal PIN Mode -->
         <div class="relative my-3 text-center">
           <div class="absolute inset-0 flex items-center"><div class="w-full border-t border-slate-800"></div></div>
@@ -343,7 +375,7 @@
       </div>
       <form id="form-pin-auth" class="space-y-4">
         <div>
-          <input type="password" id="input-pin-code" maxlength="4" pattern="[0-9]*" inputmode="numeric" required placeholder="â€¢â€¢â€¢â€¢" autocomplete="off"
+          <input type="password" id="input-pin-code" maxlength="4" pattern="[0-9]*" inputmode="numeric" required placeholder="••••" autocomplete="off"
                  class="w-36 mx-auto text-center tracking-[0.8em] text-2xl font-black px-3 py-2.5 rounded-xl bg-[#080d1a] border border-slate-700 text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 transition-all font-mono">
         </div>
         <div class="flex items-center justify-center gap-2 pt-1">
@@ -358,12 +390,81 @@
     </div>
   </div>
 
+  <!-- FORGOT PASSWORD MODAL (SUPABASE AUTH) -->
+  <div id="modal-forgot-password" class="fixed inset-0 z-50 bg-[#060a14]/85 backdrop-blur-md hidden items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-[#0c1427] border border-blue-500/30 rounded-[24px] p-6 shadow-2xl space-y-4 animate-fade-in relative neon-frame">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+          </svg>
+        </div>
+        <div>
+          <h3 class="text-sm font-bold text-white">Reset Kata Sandi</h3>
+          <p class="text-[11px] text-slate-400">Masukkan email terdaftar untuk menerima tautan reset.</p>
+        </div>
+      </div>
+      <form id="form-forgot-password" class="space-y-3.5">
+        <div>
+          <label for="forgot-email" class="block text-xs font-semibold text-slate-300 mb-1.5">Email Akun</label>
+          <input type="email" id="forgot-email" required placeholder="nama@email.com"
+                 class="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1a] border border-slate-700 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition-all">
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button type="button" id="btn-close-forgot-modal" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition-all cursor-pointer">
+            Batal
+          </button>
+          <button type="submit" id="btn-submit-forgot" class="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-xs font-bold text-white shadow-md shadow-cyan-500/25 transition-all cursor-pointer">
+            Kirim Tautan Reset
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- SET NEW PASSWORD MODAL (PASSWORD RECOVERY CALLBACK) -->
+  <div id="modal-reset-password" class="fixed inset-0 z-50 bg-[#060a14]/85 backdrop-blur-md hidden items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-[#0c1427] border border-emerald-500/35 rounded-[24px] p-6 shadow-2xl space-y-4 animate-fade-in relative neon-frame">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+          </svg>
+        </div>
+        <div>
+          <h3 class="text-sm font-bold text-white">Atur Kata Sandi Baru</h3>
+          <p class="text-[11px] text-slate-400">Masukkan kata sandi baru minimal 6 karakter.</p>
+        </div>
+      </div>
+      <form id="form-reset-password" class="space-y-3">
+        <div>
+          <label for="reset-new-password" class="block text-xs font-semibold text-slate-300 mb-1.5">Kata Sandi Baru</label>
+          <input type="password" id="reset-new-password" required minlength="6" placeholder="Minimal 6 karakter"
+                 class="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1a] border border-slate-700 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-all">
+        </div>
+        <div>
+          <label for="reset-confirm-password" class="block text-xs font-semibold text-slate-300 mb-1.5">Konfirmasi Kata Sandi Baru</label>
+          <input type="password" id="reset-confirm-password" required minlength="6" placeholder="Ulangi kata sandi baru"
+                 class="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1a] border border-slate-700 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-all">
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button type="button" id="btn-close-reset-modal" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition-all cursor-pointer">
+            Batal
+          </button>
+          <button type="submit" id="btn-submit-reset" class="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-xs font-bold text-white shadow-md shadow-emerald-500/25 transition-all cursor-pointer">
+            Simpan Sandi Baru
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Supabase & App Modules -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="js/supabase-config.js?v=2.7.3"></script>
-  <script src="js/firebase-config.js?v=2.7.3"></script>
-  <script src="js/common.js?v=2.7.3"></script>
-  <script src="js/admin-service.js?v=2.7.3"></script>
-  <script src="js/auth.js?v=2.7.3"></script>
+  <script src="js/supabase-config.js?v=2.8.0"></script>
+  <script src="js/firebase-config.js?v=2.8.0"></script>
+  <script src="js/common.js?v=2.8.0"></script>
+  <script src="js/admin-service.js?v=2.8.0"></script>
+  <script src="js/auth.js?v=2.8.0"></script>
 </body>
 </html>

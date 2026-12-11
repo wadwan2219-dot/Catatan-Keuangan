@@ -156,91 +156,133 @@ function getCurrentUser() {
   }
 }
 
-async function syncUserToSupabaseCloud(userData) {
-  if (!userData || !userData.email) return;
-  const doSync = async () => {
-    if (typeof window.supabaseClient === 'undefined' || !window.supabaseClient) return;
-    if (typeof window.isSupabaseConnected === 'function' && !window.isSupabaseConnected()) return;
+async function fetchSupabaseUserProfile(uid, email) {
+  const client = window.supabaseClient || (typeof window.ensureSupabaseReady === 'function' ? await window.ensureSupabaseReady(3000) : null);
+  if (!client) return { row: null, checked: false, error: new Error('Supabase not connected') };
 
-    const userFeatures = { ...(userData.features || {}) };
-    if (userData.inviteCode && !userFeatures.invite_code) userFeatures.invite_code = userData.inviteCode;
-    if (typeof userData.isOnboarded === 'boolean' && typeof userFeatures.is_onboarded !== 'boolean') userFeatures.is_onboarded = userData.isOnboarded;
+  const cleanUid = uid ? String(uid).trim() : '';
+  const cleanEmail = email ? String(email).toLowerCase().trim() : '';
 
-    const fullPayload = {
-      id: userData.uid || userData.email,
-      nama: userData.nama || userData.email.split('@')[0],
-      email: userData.email.toLowerCase().trim(),
-      role: userData.role || 'user',
-      workspace_id: userData.groupId || userData.workspace_id || ('fam_' + (userData.uid || 'usr')),
-      status: userData.status || 'active',
-      features: userFeatures
-    };
-
-    // Guard: Do not overwrite suspended status with active if already suspended in Supabase
-    try {
-      const { data: existingUser } = await window.supabaseClient
+  try {
+    // 1. Primary exact lookup by id (avoids PGRST116 when duplicate email rows exist)
+    if (cleanUid) {
+      const { data, error } = await client
         .from('users')
-        .select('status')
-        .or(`id.eq.${fullPayload.id},email.eq.${fullPayload.email}`)
+        .select('*')
+        .eq('id', cleanUid)
         .maybeSingle();
-
-      if (existingUser && existingUser.status === 'suspended') {
-        fullPayload.status = 'suspended';
+      if (!error && data) {
+        return { row: data, checked: true, error: null };
       }
-    } catch (checkErr) {}
-
-    try {
-      const { error } = await window.supabaseClient.from('users').upsert([fullPayload], { onConflict: 'id' });
-      if (error) {
-        await window.supabaseClient.from('users').upsert([{
-          id: fullPayload.id,
-          nama: fullPayload.nama,
-          email: fullPayload.email,
-          role: fullPayload.role
-        }], { onConflict: 'id' });
-      }
-    } catch (err) {
-      try {
-        await window.supabaseClient.from('users').upsert([{
-          id: fullPayload.id,
-          nama: fullPayload.nama,
-          email: fullPayload.email,
-          role: fullPayload.role
-        }], { onConflict: 'id' });
-      } catch (fallbackErr) {}
     }
+
+    // 2. Fallback lookup by email using limit(1) so multiple rows never throw PGRST116
+    if (cleanEmail) {
+      const { data: rows, error } = await client
+        .from('users')
+        .select('*')
+        .eq('email', cleanEmail)
+        .order('created_at', { ascending: false })
+        .limit(1);
+      if (error) {
+        return { row: null, checked: false, error };
+      }
+      return { row: (rows && rows.length > 0) ? rows[0] : null, checked: true, error: null };
+    }
+
+    return { row: null, checked: true, error: null };
+  } catch (err) {
+    return { row: null, checked: false, error: err };
+  }
+}
+window.fetchSupabaseUserProfile = fetchSupabaseUserProfile;
+
+async function syncUserToSupabaseCloud(userData) {
+  if (!userData || !userData.email) return { ok: false, error: new Error('Missing user email') };
+
+  const client = window.supabaseClient || (typeof window.ensureSupabaseReady === 'function' ? await window.ensureSupabaseReady(4000) : null);
+  if (!client) return { ok: false, error: new Error('Supabase client not ready') };
+
+  const userFeatures = { ...(userData.features || {}) };
+  if (userData.inviteCode && !userFeatures.invite_code) userFeatures.invite_code = userData.inviteCode;
+  if (typeof userData.isOnboarded === 'boolean' && typeof userFeatures.is_onboarded !== 'boolean') userFeatures.is_onboarded = userData.isOnboarded;
+
+  const fullPayload = {
+    id: userData.uid || userData.email,
+    nama: userData.nama || userData.email.split('@')[0],
+    email: userData.email.toLowerCase().trim(),
+    role: userData.role || 'user',
+    workspace_id: userData.groupId || userData.workspace_id || ('fam_' + (userData.uid || 'usr')),
+    status: userData.status || 'active',
+    features: userFeatures
   };
 
-  if (typeof window.supabaseClient !== 'undefined' && window.supabaseClient) {
-    await doSync();
-  } else {
-    setTimeout(doSync, 500);
+  // Guard: Do not overwrite suspended status with active if already suspended in Supabase
+  try {
+    const existing = await fetchSupabaseUserProfile(fullPayload.id, fullPayload.email);
+    if (existing.row && existing.row.status === 'suspended') {
+      fullPayload.status = 'suspended';
+    }
+  } catch (checkErr) {}
+
+  let lastError = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const { error } = await client.from('users').upsert([fullPayload], { onConflict: 'id' });
+      if (!error) {
+        return { ok: true, data: fullPayload };
+      }
+      lastError = error;
+
+      // Fallback minimal columns if schema mismatch
+      const { error: minError } = await client.from('users').upsert([{
+        id: fullPayload.id,
+        nama: fullPayload.nama,
+        email: fullPayload.email,
+        role: fullPayload.role
+      }], { onConflict: 'id' });
+      if (!minError) {
+        return { ok: true, data: fullPayload };
+      }
+      lastError = minError;
+    } catch (err) {
+      lastError = err;
+    }
+
+    if (attempt < 3) {
+      await new Promise(r => setTimeout(r, 400 * attempt));
+    }
   }
+
+  console.warn('[Supabase Sync] Failed to upsert user after retries:', lastError);
+  return { ok: false, error: lastError };
 }
 window.syncUserToSupabaseCloud = syncUserToSupabaseCloud;
 
-function setCurrentUser(userObj) {
+function setCurrentUser(userObj, options = {}) {
   localStorage.setItem('saldoku_user_session', JSON.stringify(userObj));
-  if (userObj && userObj.email && userObj.role !== 'admin') {
+  if (!options.skipCloudSync && userObj && userObj.email && userObj.role !== 'admin') {
     syncUserToSupabaseCloud(userObj);
   }
 }
 
-function logoutUser() {
-  if (window.firebaseAuth) {
-    try { window.firebaseAuth.signOut(); } catch (e) {}
-  }
-  if (typeof supabaseClient !== 'undefined' && supabaseClient && supabaseClient.auth) {
-    try { supabaseClient.auth.signOut(); } catch (e) {}
-  }
+async function logoutUser() {
   localStorage.removeItem('saldoku_user_session');
   localStorage.removeItem('saldoku_data_tabungan');
   localStorage.removeItem('saldoku_data_belanja');
   localStorage.removeItem('saldoku_debt_entries');
+
+  if (window.firebaseAuth) {
+    try { await window.firebaseAuth.signOut(); } catch (e) {}
+  }
+  if (window.supabaseClient && window.supabaseClient.auth) {
+    try { await window.supabaseClient.auth.signOut(); } catch (e) {}
+  }
+
   showToast('Sesi telah diakhiri.', 'info');
   setTimeout(() => {
     window.location.href = 'index.html';
-  }, 400);
+  }, 300);
 }
 
 // Global Universal Logout Delegation
@@ -267,13 +309,16 @@ function initActiveSessionGuard(user) {
 
   isSessionGuardInitialized = true;
 
-  const terminateSession = (reasonMessage) => {
+  const terminateSession = async (reasonMessage) => {
     localStorage.removeItem('saldoku_user_session');
     localStorage.removeItem('saldoku_data_tabungan');
     localStorage.removeItem('saldoku_data_belanja');
     localStorage.removeItem('saldoku_debt_entries');
     if (window.firebaseAuth) {
-      try { window.firebaseAuth.signOut(); } catch (e) {}
+      try { await window.firebaseAuth.signOut(); } catch (e) {}
+    }
+    if (window.supabaseClient && window.supabaseClient.auth) {
+      try { await window.supabaseClient.auth.signOut(); } catch (e) {}
     }
     showToast(reasonMessage || 'Sesi Anda telah dinonaktifkan oleh Administrator.', 'error');
     setTimeout(() => {
@@ -286,14 +331,9 @@ function initActiveSessionGuard(user) {
     if (typeof window.isSupabaseConnected === 'function' && !window.isSupabaseConnected()) return;
 
     try {
-      const emailClean = (user.email || '').toLowerCase().trim();
-      const { data: row, error } = await window.supabaseClient
-        .from('users')
-        .select('id, email, status, features')
-        .or(`id.eq.${user.uid},email.eq.${emailClean}`)
-        .maybeSingle();
+      const { row, checked, error } = await fetchSupabaseUserProfile(user.uid, user.email);
 
-      if (error && error.code !== 'PGRST116') {
+      if (!checked || error) {
         return; // Temporary network glitch, avoid false ejection
       }
 
@@ -321,8 +361,8 @@ function initActiveSessionGuard(user) {
     } catch (e) {}
   };
 
-  // Immediate check
-  setTimeout(checkLiveStatus, 500);
+  // Initial check (gives fresh registrations & slow networks ample settle time)
+  setTimeout(checkLiveStatus, 1500);
 
   // Background Heartbeat Poller (Every 5 seconds for absolute cross-device guarantee)
   setInterval(checkLiveStatus, 5000);
@@ -580,7 +620,7 @@ function syncFirestoreData(onUpdateCallback) {
           saveRawTabungan(merged);
           if (onUpdateCallback) onUpdateCallback();
         }
-      });
+      }, () => {});
 
       window.firebaseDb.collection('belanja').onSnapshot((snapshot) => {
         const cloudExpenses = [];
@@ -599,7 +639,7 @@ function syncFirestoreData(onUpdateCallback) {
           saveRawBelanja(merged);
           if (onUpdateCallback) onUpdateCallback();
         }
-      });
+      }, () => {});
     } catch (e) {}
   }
 }

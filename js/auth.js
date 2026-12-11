@@ -1,13 +1,34 @@
 /**
- * SaldoKu - Authentication Logic (auth.js)
- * Implements strict Firebase Auth & Database Account verification.
- * Rejects unregistered/random emails & passwords.
+ * SaldoKu - Authentication Logic (js/auth.js)
+ * Primary Authentication Engine: Supabase Auth (Email/Password, Verification, Password Recovery)
+ * Single Source of Truth Database: Supabase public.users
+ * Preserves seamless legacy login bridge for Master Joint Accounts & Personal PIN Mode.
  */
 
 document.addEventListener('DOMContentLoaded', () => {
-  // If user is already logged in, redirect to their respective dashboard
+  // Inspect URL for Supabase Auth callback parameters (email confirmation or password recovery)
+  const rawHash = window.location.hash || '';
+  const rawSearch = window.location.search || '';
+  const hashParams = new URLSearchParams(rawHash.replace(/^#/, ''));
+  const queryParams = new URLSearchParams(rawSearch);
+
+  const callbackType = hashParams.get('type') || queryParams.get('type') || '';
+  const hasAccessToken = hashParams.has('access_token') || queryParams.has('code');
+  const isRecoveryCallback = callbackType === 'recovery';
+  const isAuthCallback = hasAccessToken || callbackType === 'signup' || callbackType === 'email' || callbackType === 'magiclink';
+
+  const authCallbackError = hashParams.get('error_description') || queryParams.get('error_description');
+  if (authCallbackError) {
+    const cleanErr = decodeURIComponent(authCallbackError.replace(/\+/g, ' '));
+    showToast(`Verifikasi tautan gagal: ${cleanErr}`, 'error');
+    try {
+      window.history.replaceState(null, '', window.location.pathname);
+    } catch (e) {}
+  }
+
+  // If user is already logged in (and NOT returning from password recovery), redirect to respective dashboard
   const currentUser = getCurrentUser();
-  if (currentUser && (window.location.pathname.endsWith('index.html') || window.location.pathname.endsWith('/'))) {
+  if (currentUser && !isRecoveryCallback && (window.location.pathname.endsWith('index.html') || window.location.pathname.endsWith('/'))) {
     if (currentUser.role === 'admin' || currentUser.role === 'superadmin') {
       window.location.href = 'admin.html';
       return;
@@ -28,36 +49,156 @@ document.addEventListener('DOMContentLoaded', () => {
   const tabRegisterBtn = document.getElementById('tab-register');
   const formLogin = document.getElementById('form-login');
   const formRegister = document.getElementById('form-register');
+  const panelEmailVerification = document.getElementById('panel-email-verification');
+  const verifyTargetEmailElem = document.getElementById('verify-target-email');
+  const btnResendVerification = document.getElementById('btn-resend-verification');
+  const btnBackToLogin = document.getElementById('btn-back-to-login');
 
-  // Background cloud registry sync
-  try {
-    const raw = localStorage.getItem('saldoku_registered_accounts');
-    if (raw) {
-      const list = JSON.parse(raw);
-      list.filter(u => u && u.email && u.role !== 'admin').forEach(u => {
-        if (typeof window.syncUserToSupabaseCloud === 'function') {
-          window.syncUserToSupabaseCloud(u);
-        }
-      });
+  let pendingVerificationEmail = '';
+  let resendCooldownTimer = null;
+
+  // ------------------------------------------------------------------------
+  // Helper: Resolve Safe Redirect URL for Supabase Auth Emails
+  // ------------------------------------------------------------------------
+  function getAuthRedirectUrl() {
+    if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+      return window.location.origin + window.location.pathname;
     }
-  } catch (e) {}
+    return 'https://wadwan2219-dot.github.io/Catatan-Keuangan/';
+  }
 
-  // Tab switching logic
+  // ------------------------------------------------------------------------
+  // Helper: Translate Supabase Auth Errors to Clear Indonesian Messages
+  // ------------------------------------------------------------------------
+  function translateAuthError(err, fallback = 'Terjadi kesalahan autentikasi.') {
+    const msg = String(err?.message || err?.msg || '').toLowerCase();
+    const code = String(err?.code || err?.error_code || '').toLowerCase();
+
+    if (code === 'user_already_exists' || msg.includes('already registered') || msg.includes('already exists')) {
+      return 'Email ini sudah terdaftar. Silakan masuk di tab Akun Bersama.';
+    }
+    if (code === 'email_not_confirmed' || msg.includes('email not confirmed')) {
+      return 'Email belum diverifikasi. Cek kotak masuk/Spam atau kirim ulang tautan verifikasi.';
+    }
+    if (code === 'invalid_credentials' || msg.includes('invalid login credentials')) {
+      return 'Email atau kata sandi tidak sesuai.';
+    }
+    if (code === 'weak_password' || msg.includes('at least 6') || msg.includes('password should be')) {
+      return 'Kata sandi minimal 6 karakter.';
+    }
+    if (code === 'email_address_invalid' || code === 'validation_failed' || msg.includes('invalid email') || msg.includes('unable to validate email')) {
+      return 'Format email tidak valid.';
+    }
+    if (code === 'over_email_send_rate_limit' || code === 'over_request_rate_limit' || msg.includes('rate limit') || err?.status === 429) {
+      return 'Terlalu banyak permintaan dalam waktu singkat. Tunggu 1 menit lalu coba lagi.';
+    }
+    if (msg.includes('signup is disabled') || code === 'signup_disabled') {
+      return 'Pendaftaran akun baru sedang dinonaktifkan di server.';
+    }
+    if (msg.includes('failed to fetch') || msg.includes('network')) {
+      return 'Koneksi ke server Supabase terputus. Periksa jaringan internet Anda lalu coba lagi.';
+    }
+    return err?.message ? `${fallback} (${err.message})` : fallback;
+  }
+
+  // ------------------------------------------------------------------------
+  // Helper: UI Tab & Panel Switching
+  // ------------------------------------------------------------------------
+  function showLoginTab(prefillEmail = '') {
+    if (tabLoginBtn && tabRegisterBtn) {
+      tabLoginBtn.className = 'flex-1 py-2 text-xs font-bold rounded-lg transition-all bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25 cursor-pointer';
+      tabRegisterBtn.className = 'flex-1 py-2 text-xs font-bold rounded-lg transition-all text-slate-400 hover:text-white cursor-pointer';
+    }
+    if (panelEmailVerification) panelEmailVerification.classList.add('hidden');
+    if (formRegister) formRegister.classList.add('hidden');
+    if (formLogin) formLogin.classList.remove('hidden');
+
+    if (prefillEmail) {
+      const loginEmailInput = document.getElementById('login-email');
+      if (loginEmailInput) loginEmailInput.value = prefillEmail;
+    }
+  }
+
+  function showRegisterTab() {
+    if (tabLoginBtn && tabRegisterBtn) {
+      tabRegisterBtn.className = 'flex-1 py-2 text-xs font-bold rounded-lg transition-all bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25 cursor-pointer';
+      tabLoginBtn.className = 'flex-1 py-2 text-xs font-bold rounded-lg transition-all text-slate-400 hover:text-white cursor-pointer';
+    }
+    if (panelEmailVerification) panelEmailVerification.classList.add('hidden');
+    if (formLogin) formLogin.classList.add('hidden');
+    if (formRegister) formRegister.classList.remove('hidden');
+  }
+
+  function showEmailVerificationPanel(email) {
+    pendingVerificationEmail = email;
+    if (verifyTargetEmailElem) verifyTargetEmailElem.textContent = email;
+    if (formLogin) formLogin.classList.add('hidden');
+    if (formRegister) formRegister.classList.add('hidden');
+    if (panelEmailVerification) panelEmailVerification.classList.remove('hidden');
+  }
+
   if (tabLoginBtn && tabRegisterBtn) {
-    tabLoginBtn.addEventListener('click', () => {
-      tabLoginBtn.className = 'flex-1 py-2 text-xs font-bold rounded-lg transition-all bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25';
-      tabRegisterBtn.className = 'flex-1 py-2 text-xs font-bold rounded-lg transition-all text-slate-400 hover:text-white';
-      
-      formLogin.classList.remove('hidden');
-      formRegister.classList.add('hidden');
-    });
+    tabLoginBtn.addEventListener('click', () => showLoginTab());
+    tabRegisterBtn.addEventListener('click', () => showRegisterTab());
+  }
 
-    tabRegisterBtn.addEventListener('click', () => {
-      tabRegisterBtn.className = 'flex-1 py-2 text-xs font-bold rounded-lg transition-all bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25';
-      tabLoginBtn.className = 'flex-1 py-2 text-xs font-bold rounded-lg transition-all text-slate-400 hover:text-white';
-      
-      formRegister.classList.remove('hidden');
-      formLogin.classList.add('hidden');
+  if (btnBackToLogin) {
+    btnBackToLogin.addEventListener('click', () => {
+      showLoginTab(pendingVerificationEmail);
+    });
+  }
+
+  if (btnResendVerification) {
+    btnResendVerification.addEventListener('click', async () => {
+      if (!pendingVerificationEmail) {
+        showToast('Email tujuan verifikasi tidak ditemukan.', 'error');
+        return;
+      }
+
+      const sbClient = await window.ensureSupabaseReady(5000);
+      if (!sbClient) {
+        showToast('Koneksi ke server Supabase belum siap. Coba lagi sebentar.', 'error');
+        return;
+      }
+
+      btnResendVerification.disabled = true;
+      btnResendVerification.textContent = 'Mengirim ulang...';
+
+      try {
+        const { error } = await sbClient.auth.resend({
+          type: 'signup',
+          email: pendingVerificationEmail,
+          options: { emailRedirectTo: getAuthRedirectUrl() }
+        });
+
+        if (error) {
+          showToast(translateAuthError(error, 'Gagal mengirim ulang email verifikasi'), 'error');
+          btnResendVerification.disabled = false;
+          btnResendVerification.textContent = 'Kirim Ulang Email Verifikasi';
+          return;
+        }
+
+        showToast(`Email verifikasi dikirim ulang ke ${pendingVerificationEmail}.`, 'success');
+
+        // 60-second cooldown to prevent rate-limit lockout
+        let remaining = 60;
+        btnResendVerification.textContent = `Kirim Ulang (${remaining}d)`;
+        if (resendCooldownTimer) clearInterval(resendCooldownTimer);
+        resendCooldownTimer = setInterval(() => {
+          remaining--;
+          if (remaining <= 0) {
+            clearInterval(resendCooldownTimer);
+            btnResendVerification.disabled = false;
+            btnResendVerification.textContent = 'Kirim Ulang Email Verifikasi';
+          } else {
+            btnResendVerification.textContent = `Kirim Ulang (${remaining}d)`;
+          }
+        }, 1000);
+      } catch (err) {
+        showToast(translateAuthError(err, 'Gagal mengirim ulang email verifikasi'), 'error');
+        btnResendVerification.disabled = false;
+        btnResendVerification.textContent = 'Kirim Ulang Email Verifikasi';
+      }
     });
   }
 
@@ -83,7 +224,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  // Initialize Password Toggles
   setupPasswordToggle('btn-toggle-password', 'login-password', 'icon-eye-open', 'icon-eye-closed');
   setupPasswordToggle('btn-toggle-reg-password', 'reg-password', 'icon-reg-eye-open', 'icon-reg-eye-closed');
   setupPasswordToggle('btn-toggle-reg-confirm-password', 'reg-confirm-password', 'icon-reg-confirm-eye-open', 'icon-reg-confirm-eye-closed');
@@ -109,7 +249,6 @@ document.addEventListener('DOMContentLoaded', () => {
       const p = regPass.value;
       const c = regConfirm.value;
 
-      // 1. Min 6 characters
       if (p.length >= 6) {
         ruleLength.className = 'flex items-center gap-2 text-[11px] text-emerald-400 font-medium transition-colors';
         if (iconLength) iconLength.innerHTML = SVG_ICON_CHECK;
@@ -118,7 +257,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (iconLength) iconLength.innerHTML = SVG_ICON_DOT;
       }
 
-      // 2. Password Match
       if (c.length > 0) {
         if (p === c && p.length >= 6) {
           ruleMatch.className = 'flex items-center gap-2 text-[11px] text-emerald-400 font-medium transition-colors';
@@ -140,8 +278,29 @@ document.addEventListener('DOMContentLoaded', () => {
   initRegisterRealtimeValidation();
 
   // ------------------------------------------------------------------------
-  // Helper: Register Button Loading State
+  // Helper: Button Loading States
   // ------------------------------------------------------------------------
+  function setLoginLoading(isLoading) {
+    const btn = document.getElementById('btn-submit-login');
+    const spinner = document.getElementById('btn-login-spinner');
+    const text = document.getElementById('btn-login-text');
+    if (!btn) return;
+
+    if (isLoading) {
+      btn.disabled = true;
+      btn.classList.add('opacity-75', 'cursor-not-allowed');
+      btn.classList.remove('active:scale-[0.98]');
+      if (spinner) spinner.classList.remove('hidden');
+      if (text) text.textContent = 'Memverifikasi...';
+    } else {
+      btn.disabled = false;
+      btn.classList.remove('opacity-75', 'cursor-not-allowed');
+      btn.classList.add('active:scale-[0.98]');
+      if (spinner) spinner.classList.add('hidden');
+      if (text) text.textContent = 'Masuk';
+    }
+  }
+
   function setRegisterLoading(isLoading) {
     const btn = document.getElementById('btn-submit-register');
     const spinner = document.getElementById('btn-reg-spinner');
@@ -169,22 +328,25 @@ document.addEventListener('DOMContentLoaded', () => {
   async function resolveRegistrationWorkspace(inviteCodeInput, newUid) {
     const cleanCode = (inviteCodeInput || '').trim().toUpperCase();
 
-    // If user provided an invite code, attempt lookup
     if (cleanCode) {
-      // 1. Try Supabase lookup
-      if (window.isSupabaseConnected && window.isSupabaseConnected()) {
+      // 1. Lookup in Supabase public.users
+      const sbClient = await window.ensureSupabaseReady(4000);
+      if (sbClient) {
         try {
-          const { data: partnerRows } = await window.supabaseClient
+          const { data: partnerRows } = await sbClient
             .from('users')
             .select('workspace_id, nama, features')
-            .or(`features->>invite_code.eq.${cleanCode},workspace_id.eq.${cleanCode}`);
+            .or(`features->>invite_code.eq.${cleanCode},workspace_id.eq.${cleanCode}`)
+            .limit(1);
           if (partnerRows && partnerRows.length > 0) {
             const partner = partnerRows[0];
-            return {
-              workspaceId: partner.workspace_id,
-              inviteCode: cleanCode,
-              partnerName: partner.nama || 'Pasangan'
-            };
+            if (partner.workspace_id && partner.workspace_id !== 'fam_wadwan_main' && partner.workspace_id !== 'admin_workspace') {
+              return {
+                workspaceId: partner.workspace_id,
+                inviteCode: cleanCode,
+                partnerName: partner.nama || 'Pasangan'
+              };
+            }
           }
         } catch (e) {}
       }
@@ -202,11 +364,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       } catch (e) {}
 
-      // Not found
       return { error: 'Kode Undangan Pasangan tidak ditemukan. Periksa kembali atau kosongkan untuk membuat dompet baru.' };
     }
 
-    // If no invite code provided, generate brand new workspace and invite code
     const generatedWorkspaceId = 'fam_' + (newUid || ('usr_' + Date.now().toString(36)));
     const generatedInviteCode = 'SLD-' + Math.random().toString(36).substring(2, 6).toUpperCase();
     return {
@@ -217,7 +377,61 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ------------------------------------------------------------------------
-  // 1. STRICT REGISTER FORM SUBMISSION (Firebase Auth + Firestore)
+  // Helper: Build Standardized Session User Object from Supabase Auth + Profile
+  // ------------------------------------------------------------------------
+  function buildSessionUser(authUser, sbRow) {
+    const emailClean = (authUser.email || '').toLowerCase().trim();
+    const isMasterPartner = emailClean === 'wadwan2219@gmail.com' || emailClean === 'bersama@gmail.com';
+    const meta = authUser.user_metadata || {};
+
+    const defaultGroupId = isMasterPartner
+      ? 'fam_wadwan_main'
+      : (meta.workspace_id || ('fam_' + authUser.id));
+
+    const userObj = {
+      uid: authUser.id,
+      email: emailClean,
+      nama: sbRow?.nama || meta.nama || emailClean.split('@')[0].toUpperCase(),
+      role: sbRow?.role || (isMasterPartner ? 'partner' : 'user'),
+      status: sbRow?.status || 'active',
+      isJoint: true,
+      groupId: sbRow?.workspace_id || defaultGroupId,
+      memberId: 'bersama'
+    };
+
+    if (sbRow?.features && typeof sbRow.features === 'object') {
+      userObj.features = sbRow.features;
+      if (sbRow.features.invite_code) userObj.inviteCode = sbRow.features.invite_code;
+      if (typeof sbRow.features.is_onboarded === 'boolean') userObj.isOnboarded = sbRow.features.is_onboarded;
+    } else if (!isMasterPartner) {
+      const inviteCode = meta.invite_code || ('SLD-' + authUser.id.substring(0, 4).toUpperCase());
+      userObj.inviteCode = inviteCode;
+      userObj.isOnboarded = false;
+      userObj.features = {
+        debt_ledger: false,
+        dual_pocket: false,
+        cash_bank_split: true,
+        export_reports: false,
+        invite_code: inviteCode,
+        is_onboarded: false
+      };
+    }
+
+    // Strict Multi-Tenant Isolation Guard
+    if (!isMasterPartner && (userObj.groupId === 'fam_wadwan_main' || userObj.groupId === 'group_default') && meta.partner_joined !== true) {
+      userObj.groupId = 'fam_' + authUser.id;
+      userObj.role = 'user';
+    }
+
+    if (typeof getActiveWorkspaceId === 'function') {
+      userObj.groupId = getActiveWorkspaceId(userObj);
+    }
+
+    return { userObj, isMasterPartner };
+  }
+
+  // ------------------------------------------------------------------------
+  // 1. SUPABASE AUTH REGISTRATION FLOW (Single Source of Truth)
   // ------------------------------------------------------------------------
   if (formRegister) {
     formRegister.addEventListener('submit', async (e) => {
@@ -250,156 +464,148 @@ document.addEventListener('DOMContentLoaded', () => {
 
       setRegisterLoading(true);
 
-      // Check with Firebase Auth Service if connected
-      if (window.firebaseAuth && window.isFirebaseConnected()) {
-        try {
-          // Resolve partner workspace before creating user
-          const workspaceRes = await resolveRegistrationWorkspace(inviteCodeInput, null);
-          if (workspaceRes.error) {
-            setRegisterLoading(false);
-            showToast(workspaceRes.error, 'error');
-            return;
-          }
+      const sbClient = await window.ensureSupabaseReady(5000);
+      if (!sbClient) {
+        setRegisterLoading(false);
+        showToast('Tidak dapat terhubung ke server Supabase. Periksa koneksi internet Anda lalu muat ulang halaman.', 'error');
+        return;
+      }
 
-          const userCred = await window.firebaseAuth.createUserWithEmailAndPassword(email, password);
-          const fbUser = userCred.user;
-
-          const finalWorkspaceId = workspaceRes.partnerName ? workspaceRes.workspaceId : ('fam_' + fbUser.uid);
-          const starterFeatures = {
-            debt_ledger: false,       // Starter: Sembunyikan buku hutang
-            dual_pocket: false,       // Starter: Sembunyikan transfer antar kantong
-            cash_bank_split: true,    // Starter: Aktif (Bank vs Tunai)
-            export_reports: false,    // Starter: Sembunyikan export CSV
-            invite_code: workspaceRes.inviteCode,
-            is_onboarded: false       // Perlu wizard saldo awal
-          };
-
-          const userData = {
-            uid: fbUser.uid,
-            email: email,
-            nama: nama,
-            role: 'user',
-            status: 'active',
-            isJoint: true,
-            groupId: finalWorkspaceId,
-            memberId: 'bersama',
-            inviteCode: workspaceRes.inviteCode,
-            isOnboarded: false,
-            features: starterFeatures,
-            createdAt: new Date().toISOString()
-          };
-
-          if (window.firebaseDb) {
-            await window.firebaseDb.collection('users').doc(fbUser.uid).set(userData);
-          }
-
-          // Also save in local registry
-          try {
-            let reg = JSON.parse(localStorage.getItem('saldoku_registered_accounts') || '[]');
-            if (!reg.some(u => u.email.toLowerCase() === email.toLowerCase())) {
-              reg.push(userData);
-              localStorage.setItem('saldoku_registered_accounts', JSON.stringify(reg));
-            }
-          } catch (e) {}
-
-          // Mirror to Supabase public.users in realtime with full metadata
-          if (typeof window.syncUserToSupabaseCloud === 'function') {
-            await window.syncUserToSupabaseCloud(userData);
-          }
-
-          setCurrentUser(userData);
-          const successMsg = workspaceRes.partnerName 
-            ? `Berhasil terhubung ke dompet pasangan (${workspaceRes.partnerName})!`
-            : 'Pendaftaran akun berhasil.';
-          showToast(successMsg, 'success');
-          setTimeout(() => { window.location.href = 'dashboard.html'; }, 600);
-          return;
-        } catch (err) {
+      try {
+        // 1. Validate optional partner invite code BEFORE creating auth account
+        const workspaceRes = await resolveRegistrationWorkspace(inviteCodeInput, null);
+        if (workspaceRes.error) {
           setRegisterLoading(false);
-          let errText = 'Gagal mendaftarkan akun.';
-          if (err.code === 'auth/email-already-in-use') errText = 'Email ini sudah terdaftar. Silakan masuk.';
-          if (err.code === 'auth/invalid-email') errText = 'Format email tidak valid.';
-          if (err.code === 'auth/weak-password') errText = 'Kata sandi minimal 6 karakter.';
-          showToast(errText, 'error');
+          showToast(workspaceRes.error, 'error');
           return;
         }
-      }
 
-      // Local Registry Strict Fallback (If testing without Firebase)
-      let registeredUsers = JSON.parse(localStorage.getItem('saldoku_registered_accounts') || '[]');
-      const existing = registeredUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
-      
-      if (existing) {
+        // 2. Register user in Supabase Auth
+        const { data, error } = await sbClient.auth.signUp({
+          email,
+          password,
+          options: {
+            emailRedirectTo: getAuthRedirectUrl(),
+            data: {
+              nama,
+              role: 'user',
+              invite_code: workspaceRes.inviteCode,
+              workspace_id: workspaceRes.partnerName ? workspaceRes.workspaceId : null,
+              partner_joined: Boolean(workspaceRes.partnerName)
+            }
+          }
+        });
+
+        if (error) {
+          setRegisterLoading(false);
+          console.error('[Register] Supabase Auth signUp error:', error);
+          showToast(translateAuthError(error, 'Gagal mendaftarkan akun'), 'error');
+          return;
+        }
+
+        const sbUser = data?.user;
+        if (!sbUser) {
+          setRegisterLoading(false);
+          showToast('Pendaftaran gagal diproses oleh server. Silakan coba lagi.', 'error');
+          return;
+        }
+
+        // Detect Supabase silent duplicate email response (empty identities array when Confirm Email is ON)
+        if (Array.isArray(sbUser.identities) && sbUser.identities.length === 0) {
+          setRegisterLoading(false);
+          showToast('Email ini sudah terdaftar. Silakan masuk di tab Akun Bersama.', 'error');
+          showLoginTab(email);
+          return;
+        }
+
+        // 3. Build authoritative profile & synchronize to Supabase public.users with verification
+        const finalWorkspaceId = workspaceRes.partnerName ? workspaceRes.workspaceId : ('fam_' + sbUser.id);
+        const starterFeatures = {
+          debt_ledger: false,
+          dual_pocket: false,
+          cash_bank_split: true,
+          export_reports: false,
+          invite_code: workspaceRes.inviteCode,
+          is_onboarded: false
+        };
+
+        const userData = {
+          uid: sbUser.id,
+          email: email,
+          nama: nama,
+          role: 'user',
+          status: 'active',
+          isJoint: true,
+          groupId: finalWorkspaceId,
+          memberId: 'bersama',
+          inviteCode: workspaceRes.inviteCode,
+          isOnboarded: false,
+          features: starterFeatures,
+          createdAt: new Date().toISOString()
+        };
+
+        const syncRes = await window.syncUserToSupabaseCloud(userData);
+        if (!syncRes || !syncRes.ok) {
+          setRegisterLoading(false);
+          console.error('[Register] Failed to sync profile to Supabase public.users:', syncRes?.error);
+          showToast('Akun auth dibuat, namun sinkronisasi profil ke database gagal. Coba masuk kembali beberapa saat lagi.', 'warning');
+          return;
+        }
+
+        // Mirror metadata locally (no raw password stored for cloud users)
+        try {
+          const reg = JSON.parse(localStorage.getItem('saldoku_registered_accounts') || '[]');
+          if (!reg.some(u => (u.email || '').toLowerCase() === email)) {
+            reg.push(userData);
+            localStorage.setItem('saldoku_registered_accounts', JSON.stringify(reg));
+          }
+        } catch (e) {}
+
+        // 4. Branch cleanly depending on whether Supabase Confirm Email is ON or OFF
+        if (data.session) {
+          // Confirm Email is OFF -> instant login
+          setCurrentUser(userData, { skipCloudSync: true });
+          const successMsg = workspaceRes.partnerName
+            ? `Berhasil terhubung ke dompet pasangan (${workspaceRes.partnerName})!`
+            : 'Pendaftaran akun berhasil! Membuka Dashboard...';
+          showToast(successMsg, 'success');
+          setTimeout(() => { window.location.href = 'dashboard.html'; }, 500);
+        } else {
+          // Confirm Email is ON -> show guided verification panel
+          setRegisterLoading(false);
+          formRegister.reset();
+          showEmailVerificationPanel(email);
+          const successMsg = workspaceRes.partnerName
+            ? `Akun siap terhubung ke ${workspaceRes.partnerName}. Cek email untuk konfirmasi!`
+            : 'Pendaftaran berhasil! Cek email Anda untuk verifikasi sebelum masuk.';
+          showToast(successMsg, 'success');
+        }
+      } catch (err) {
         setRegisterLoading(false);
-        showToast('Email ini sudah terdaftar. Silakan masuk.', 'error');
-        return;
+        console.error('[Register] Unexpected error:', err);
+        showToast(translateAuthError(err, 'Gagal mendaftarkan akun'), 'error');
       }
-
-      const localUid = 'user_' + Date.now();
-      const workspaceRes = await resolveRegistrationWorkspace(inviteCodeInput, localUid);
-      if (workspaceRes.error) {
-        setRegisterLoading(false);
-        showToast(workspaceRes.error, 'error');
-        return;
-      }
-
-      const starterFeatures = {
-        debt_ledger: false,
-        dual_pocket: false,
-        cash_bank_split: true,
-        export_reports: false,
-        invite_code: workspaceRes.inviteCode,
-        is_onboarded: false
-      };
-
-      const newUser = {
-        uid: localUid,
-        email: email,
-        nama: nama,
-        passwordHash: btoa(password),
-        role: 'user',
-        status: 'active',
-        isJoint: true,
-        groupId: workspaceRes.workspaceId,
-        memberId: 'bersama',
-        inviteCode: workspaceRes.inviteCode,
-        isOnboarded: false,
-        features: starterFeatures,
-        createdAt: new Date().toISOString()
-      };
-      registeredUsers.push(newUser);
-      localStorage.setItem('saldoku_registered_accounts', JSON.stringify(registeredUsers));
-
-      // Mirror to Supabase public.users if connected with full metadata
-      if (typeof window.syncUserToSupabaseCloud === 'function') {
-        await window.syncUserToSupabaseCloud(newUser);
-      }
-
-      setCurrentUser(newUser);
-      const successMsg = workspaceRes.partnerName 
-        ? `Berhasil terhubung ke dompet pasangan (${workspaceRes.partnerName})!`
-        : 'Pendaftaran akun berhasil.';
-      showToast(successMsg, 'success');
-      setTimeout(() => { window.location.href = 'dashboard.html'; }, 600);
     });
   }
 
   // ------------------------------------------------------------------------
-  // 2. STRICT LOGIN FORM SUBMISSION (Firebase Auth + Registry Check)
+  // 2. LOGIN FLOW (Supabase Auth Primary + Seamless Legacy Master Bridge)
   // ------------------------------------------------------------------------
   if (formLogin) {
     formLogin.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const email = document.getElementById('login-email').value.trim();
-      const password = document.getElementById('login-password').value;
+      const email = (document.getElementById('login-email')?.value || '').trim();
+      const password = document.getElementById('login-password')?.value || '';
 
       if (!email || !password) {
         showToast('Email dan kata sandi wajib diisi.', 'error');
         return;
       }
 
+      const emailLower = email.toLowerCase();
+
       // 0. Super Admin Immediate Verification
-      if (email.toLowerCase() === 'admin@saldoku.id' && password === 'admin123') {
+      if (emailLower === 'admin@saldoku.id' && password === 'admin123') {
         const adminUser = {
           uid: 'admin_master',
           email: 'admin@saldoku.id',
@@ -409,256 +615,371 @@ document.addEventListener('DOMContentLoaded', () => {
           isJoint: false,
           groupId: 'admin_workspace'
         };
-        setCurrentUser(adminUser);
+        setCurrentUser(adminUser, { skipCloudSync: true });
         showToast('Autentikasi Administrator Berhasil.', 'success');
-        setTimeout(() => { window.location.href = 'admin.html'; }, 500);
+        setTimeout(() => { window.location.href = 'admin.html'; }, 400);
         return;
       }
 
-      // 1. Verify with Firebase Auth Service if connected
-      if (window.firebaseAuth && window.isFirebaseConnected()) {
+      setLoginLoading(true);
+
+      // 1. Primary Authentication: Supabase Auth
+      const sbClient = await window.ensureSupabaseReady(5000);
+      let supabaseAuthError = null;
+
+      if (sbClient) {
         try {
-          const userCred = await window.firebaseAuth.signInWithEmailAndPassword(email, password);
-          const fbUser = userCred.user;
+          const { data, error } = await sbClient.auth.signInWithPassword({
+            email: emailLower,
+            password
+          });
 
-          const emailClean = (fbUser.email || '').toLowerCase().trim();
-          const isMasterPartner = emailClean === 'wadwan2219@gmail.com' || emailClean === 'bersama@gmail.com';
-          const defaultGroupId = isMasterPartner ? 'fam_wadwan_main' : ('fam_' + fbUser.uid);
+          if (!error && data?.user) {
+            const sbUser = data.user;
+            const { row: sbRow, checked: sbChecked } = await window.fetchSupabaseUserProfile(sbUser.id, sbUser.email);
+            const { userObj, isMasterPartner } = buildSessionUser(sbUser, sbRow);
 
-          let userObj = {
-            uid: fbUser.uid,
-            email: fbUser.email,
-            nama: fbUser.displayName || fbUser.email.split('@')[0].toUpperCase(),
-            role: isMasterPartner ? 'partner' : 'user',
-            status: 'active',
-            isJoint: true,
-            groupId: defaultGroupId,
-            memberId: 'bersama'
-          };
-
-          // 1. Fetch from Supabase public.users (Cloud Single Source of Truth)
-          let sbRow = null;
-          let sbChecked = false;
-          if (window.isSupabaseConnected && window.isSupabaseConnected()) {
-            try {
-              const { data, error } = await window.supabaseClient
-                .from('users')
-                .select('*')
-                .or(`id.eq.${fbUser.uid},email.eq.${fbUser.email.toLowerCase().trim()}`)
-                .maybeSingle();
-
-              if (data) {
-                sbRow = data;
-                sbChecked = true;
-                if (sbRow.nama) userObj.nama = sbRow.nama;
-                if (sbRow.role) userObj.role = sbRow.role;
-                if (sbRow.workspace_id) userObj.groupId = sbRow.workspace_id;
-                if (sbRow.status) userObj.status = sbRow.status;
-                if (sbRow.features) {
-                  userObj.features = sbRow.features;
-                  if (sbRow.features.invite_code) userObj.inviteCode = sbRow.features.invite_code;
-                  if (typeof sbRow.features.is_onboarded === 'boolean') userObj.isOnboarded = sbRow.features.is_onboarded;
-                }
-              } else if (!error) {
-                sbChecked = true;
+            // Strict Cloud Gatekeeper (Admin Suspend / Delete Enforcement)
+            if (!isMasterPartner && userObj.role !== 'admin') {
+              if (sbRow && sbRow.status === 'suspended') {
+                setLoginLoading(false);
+                await sbClient.auth.signOut();
+                showToast('Akun Anda dinonaktifkan oleh Administrator.', 'error');
+                return;
               }
-            } catch (sbLookupErr) {}
+              if (sbChecked && !sbRow) {
+                setLoginLoading(false);
+                await sbClient.auth.signOut();
+                showToast('Akun tidak terdaftar atau telah dihapus oleh Administrator.', 'error');
+                return;
+              }
+            }
+
+            // Ensure master/first-time row is up to date in public.users
+            if (isMasterPartner) {
+              await window.syncUserToSupabaseCloud(userObj);
+            }
+
+            setCurrentUser(userObj, { skipCloudSync: true });
+            showToast('Autentikasi berhasil. Membuka Dashboard.', 'success');
+            setTimeout(() => { window.location.href = 'dashboard.html'; }, 500);
+            return;
           }
 
-          // Strict Cloud Gatekeeper:
-          // Check if non-master account is suspended or was deleted from cloud
-          if (!isMasterPartner && userObj.role !== 'admin') {
+          supabaseAuthError = error;
+
+          // If user exists in Supabase Auth but hasn't clicked their verification link yet
+          const errCode = String(error?.code || '').toLowerCase();
+          const errMsg = String(error?.message || '').toLowerCase();
+          if (errCode === 'email_not_confirmed' || errMsg.includes('email not confirmed')) {
+            setLoginLoading(false);
+            showEmailVerificationPanel(emailLower);
+            showToast('Email Anda belum diverifikasi. Silakan cek kotak masuk/Spam atau kirim ulang tautan.', 'warning');
+            return;
+          }
+        } catch (err) {
+          supabaseAuthError = err;
+        }
+      }
+
+      // 2. Seamless Legacy Bridge for Pre-Existing Firebase Auth Accounts (e.g. wadwan2219@gmail.com)
+      if (window.firebaseAuth && typeof window.isFirebaseConnected === 'function' && window.isFirebaseConnected()) {
+        try {
+          const userCred = await window.firebaseAuth.signInWithEmailAndPassword(emailLower, password);
+          const fbUser = userCred.user;
+          const fbEmail = (fbUser.email || '').toLowerCase().trim();
+          const isMasterPartner = fbEmail === 'wadwan2219@gmail.com' || fbEmail === 'bersama@gmail.com';
+
+          const { row: sbRow, checked: sbChecked } = await window.fetchSupabaseUserProfile(fbUser.uid, fbEmail);
+
+          if (!isMasterPartner) {
             if (sbRow && sbRow.status === 'suspended') {
+              setLoginLoading(false);
+              try { await window.firebaseAuth.signOut(); } catch (e) {}
               showToast('Akun Anda dinonaktifkan oleh Administrator.', 'error');
-              if (window.firebaseAuth) {
-                try { await window.firebaseAuth.signOut(); } catch (e) {}
-              }
               return;
             }
             if (sbChecked && !sbRow) {
+              setLoginLoading(false);
+              try { await window.firebaseAuth.signOut(); } catch (e) {}
               showToast('Akun tidak terdaftar atau telah dihapus oleh Administrator.', 'error');
-              if (window.firebaseAuth) {
-                try { await window.firebaseAuth.signOut(); } catch (e) {}
-              }
               return;
             }
           }
 
-          // 2. Fetch name and workspace groupId from Firestore users collection if available
-          if (window.firebaseDb) {
-            try {
-              const doc = await window.firebaseDb.collection('users').doc(fbUser.uid).get();
-              if (doc.exists) {
-                const data = doc.data();
-                if (data.nama) userObj.nama = data.nama;
-                if (data.groupId && (data.groupId !== 'fam_wadwan_main' || isMasterPartner)) {
-                  userObj.groupId = data.groupId;
-                }
-                if (data.role) userObj.role = data.role;
-              }
-            } catch (e) {}
+          const defaultGroupId = isMasterPartner ? 'fam_wadwan_main' : ('fam_' + fbUser.uid);
+          const userObj = {
+            uid: sbRow?.id || fbUser.uid,
+            email: fbEmail,
+            nama: sbRow?.nama || fbUser.displayName || fbEmail.split('@')[0].toUpperCase(),
+            role: sbRow?.role || (isMasterPartner ? 'partner' : 'user'),
+            status: sbRow?.status || 'active',
+            isJoint: true,
+            groupId: sbRow?.workspace_id || defaultGroupId,
+            memberId: 'bersama'
+          };
+
+          if (sbRow?.features) {
+            userObj.features = sbRow.features;
+            if (sbRow.features.invite_code) userObj.inviteCode = sbRow.features.invite_code;
+            if (typeof sbRow.features.is_onboarded === 'boolean') userObj.isOnboarded = sbRow.features.is_onboarded;
           }
 
-          // Strict Multi-Tenant Isolation Guard:
-          // Non-master partner accounts MUST NEVER inherit fam_wadwan_main
           if (!isMasterPartner && (userObj.groupId === 'fam_wadwan_main' || userObj.groupId === 'group_default')) {
             userObj.groupId = 'fam_' + fbUser.uid;
             userObj.role = 'user';
           }
-
           if (typeof getActiveWorkspaceId === 'function') {
             userObj.groupId = getActiveWorkspaceId(userObj);
           }
 
-          // Sync to Supabase public.users on successful login
-          if (typeof window.syncUserToSupabaseCloud === 'function') {
-            window.syncUserToSupabaseCloud(userObj);
-          }
-
-          setCurrentUser(userObj);
+          await window.syncUserToSupabaseCloud(userObj);
+          setCurrentUser(userObj, { skipCloudSync: true });
           showToast('Autentikasi berhasil. Membuka Akun Bersama.', 'success');
-          setTimeout(() => { window.location.href = 'dashboard.html'; }, 600);
+          setTimeout(() => { window.location.href = 'dashboard.html'; }, 500);
           return;
-        } catch (err) {
-          // If not found in Firebase, fall through to check local registry before failing
-          let localAccounts = JSON.parse(localStorage.getItem('saldoku_registered_accounts') || '[]');
-          const matchesLocal = localAccounts.some(u => u.email.toLowerCase() === email.toLowerCase() && u.passwordHash === btoa(password));
-          if (!matchesLocal) {
-            let errText = 'Email atau kata sandi tidak valid.';
-            if (err.code === 'auth/user-not-found') errText = 'Akun tidak ditemukan. Silakan lakukan pendaftaran.';
-            if (err.code === 'auth/wrong-password') errText = 'Kata sandi tidak sesuai.';
-            if (err.code === 'auth/invalid-email') errText = 'Format email tidak valid.';
-            showToast(errText, 'error');
-            return;
-          }
+        } catch (fbErr) {
+          // Fall through to check legacy local master accounts if needed
         }
       }
 
-      // Local Registry Strict Fallback (Rejects unregistered / random accounts)
-      let registeredUsers = JSON.parse(localStorage.getItem('saldoku_registered_accounts') || '[]');
-      
-      // Ensure default accounts and Super Admin exist
-      if (!registeredUsers.some(u => u.email === 'admin@saldoku.id')) {
-        registeredUsers.unshift({
-          uid: 'admin_master',
-          memberId: 'admin',
-          email: 'admin@saldoku.id',
-          passwordHash: btoa('admin123'),
-          nama: 'Super Administrator',
-          role: 'admin',
+      // 3. Legacy Offline Master Account Fallback (Strictly Master Partner Accounts Only)
+      const MASTER_FALLBACKS = [
+        { uid: 'wadwan', email: 'wadwan2219@gmail.com', pass: 'wadwan123', nama: 'WADWAN2219 (Akun Bersama)' },
+        { uid: 'bersama', email: 'bersama@gmail.com', pass: '123456', nama: 'Iwan & Wadda (Akun Bersama)' }
+      ];
+      const masterMatch = MASTER_FALLBACKS.find(m => m.email === emailLower && m.pass === password);
+      if (masterMatch) {
+        const jointUser = {
+          uid: masterMatch.uid,
+          email: masterMatch.email,
+          nama: masterMatch.nama,
+          memberId: 'bersama',
+          role: 'partner',
           status: 'active',
-          isJoint: false,
-          groupId: 'admin_workspace',
-          features: { debt_ledger: true, dual_pocket: true, cash_bank_split: true, export_reports: true }
-        });
-        localStorage.setItem('saldoku_registered_accounts', JSON.stringify(registeredUsers));
-      }
-
-      if (!registeredUsers.some(u => u.email === 'wadwan2219@gmail.com')) {
-        registeredUsers.push(
-          { uid: 'wadwan', memberId: 'bersama', email: 'wadwan2219@gmail.com', passwordHash: btoa('wadwan123'), nama: 'WADWAN2219 (Akun Bersama)', role: 'partner', isJoint: true, groupId: 'fam_wadwan_main', status: 'active' },
-          { uid: 'bersama', memberId: 'bersama', email: 'bersama@gmail.com', passwordHash: btoa('123456'), nama: 'Iwan & Wadda (Akun Bersama)', role: 'partner', isJoint: true, groupId: 'fam_wadwan_main', status: 'active' },
-          { uid: 'iwan', memberId: 'iwan', email: 'iwan@gmail.com', passwordHash: btoa('123456'), nama: 'Iwan & Wadda (Akun Bersama)', role: 'partner', isJoint: true, groupId: 'pribadi_iwan', status: 'active' },
-          { uid: 'wadda', memberId: 'wadda', email: 'wadda@gmail.com', passwordHash: btoa('123456'), nama: 'Iwan & Wadda (Akun Bersama)', role: 'partner', isJoint: true, groupId: 'pribadi_wadda', status: 'active' }
-        );
-        localStorage.setItem('saldoku_registered_accounts', JSON.stringify(registeredUsers));
-      }
-
-      const foundUser = registeredUsers.find(
-        u => u.email.toLowerCase() === email.toLowerCase() && u.passwordHash === btoa(password)
-      );
-
-      if (!foundUser) {
-        showToast('Kredensial tidak valid. Silakan periksa email dan kata sandi.', 'error');
-        return;
-      }
-
-      // Check Live Cloud Status for Local Fallback User
-      const isMasterFallback = foundUser.email === 'admin@saldoku.id' || foundUser.email === 'wadwan2219@gmail.com' || foundUser.email === 'bersama@gmail.com';
-      if (!isMasterFallback && window.isSupabaseConnected && window.isSupabaseConnected()) {
-        try {
-          const { data: cloudUser, error } = await window.supabaseClient
-            .from('users')
-            .select('status, features')
-            .or(`id.eq.${foundUser.uid},email.eq.${foundUser.email.toLowerCase().trim()}`)
-            .maybeSingle();
-
-          if (cloudUser) {
-            foundUser.status = cloudUser.status;
-            if (cloudUser.features) foundUser.features = cloudUser.features;
-          } else if (!error) {
-            // Account was deleted from cloud by Admin
-            showToast('Akun tidak terdaftar atau telah dihapus oleh Administrator.', 'error');
-            return;
-          }
-        } catch (e) {}
-      }
-
-      // Check Account Status (Suspended Guard)
-      if (foundUser.status === 'suspended') {
-        showToast('Akun Anda dinonaktifkan oleh Administrator.', 'error');
-        return;
-      }
-
-      // 1. Super Admin Authentication Route
-      if (foundUser.role === 'admin' || foundUser.role === 'superadmin' || foundUser.email === 'admin@saldoku.id') {
-        const adminUser = {
-          uid: foundUser.uid || 'admin_master',
-          email: foundUser.email,
-          nama: foundUser.nama || 'Super Administrator',
-          role: 'admin',
-          status: 'active',
-          isJoint: false,
-          groupId: 'admin_workspace'
+          inviteCode: 'SLD-MAIN',
+          isOnboarded: true,
+          features: {
+            debt_ledger: true,
+            dual_pocket: true,
+            cash_bank_split: true,
+            export_reports: true,
+            invite_code: 'SLD-MAIN',
+            is_onboarded: true
+          },
+          isJoint: true,
+          groupId: 'fam_wadwan_main'
         };
-        setCurrentUser(adminUser);
-        showToast('Autentikasi Administrator Berhasil.', 'success');
-        setTimeout(() => { window.location.href = 'admin.html'; }, 600);
+        await window.syncUserToSupabaseCloud(jointUser);
+        setCurrentUser(jointUser, { skipCloudSync: true });
+        showToast('Berhasil masuk ke Akun Bersama.', 'success');
+        setTimeout(() => { window.location.href = 'dashboard.html'; }, 500);
         return;
       }
 
-      // 2. Standard / Joint User Authentication Route
-      const emailLower = foundUser.email.toLowerCase().trim();
-      const isMaster = emailLower === 'wadwan2219@gmail.com' || emailLower === 'bersama@gmail.com';
-      const cleanGroupId = isMaster ? 'fam_wadwan_main' : (foundUser.groupId && foundUser.groupId !== 'fam_wadwan_main' && foundUser.groupId !== 'group_default' ? foundUser.groupId : ('fam_' + (foundUser.uid || 'usr')));
-
-      const inviteCode = foundUser.inviteCode || foundUser.features?.invite_code || (isMaster ? 'SLD-MAIN' : ('SLD-' + (foundUser.uid ? foundUser.uid.substring(0, 4).toUpperCase() : 'USER')));
-      const isOnboarded = typeof foundUser.isOnboarded === 'boolean' ? foundUser.isOnboarded : (typeof foundUser.features?.is_onboarded === 'boolean' ? foundUser.features.is_onboarded : isMaster);
-
-      const jointUser = {
-        uid: foundUser.uid || 'user_' + Date.now(),
-        email: foundUser.email,
-        nama: foundUser.nama || foundUser.email.split('@')[0],
-        memberId: foundUser.memberId || 'bersama',
-        role: foundUser.role || (isMaster ? 'partner' : 'user'),
-        status: foundUser.status || 'active',
-        inviteCode: inviteCode,
-        isOnboarded: isOnboarded,
-        features: foundUser.features || {
-          debt_ledger: false,
-          dual_pocket: false,
-          cash_bank_split: true,
-          export_reports: false,
-          invite_code: inviteCode,
-          is_onboarded: isOnboarded
-        },
-        isJoint: true,
-        groupId: cleanGroupId
-      };
-
-      // Sync user to Supabase public.users
-      if (typeof window.syncUserToSupabaseCloud === 'function') {
-        window.syncUserToSupabaseCloud(jointUser);
-      }
-
-      setCurrentUser(jointUser);
-      showToast('Berhasil masuk ke Akun Bersama.', 'success');
-      setTimeout(() => { window.location.href = 'dashboard.html'; }, 600);
+      setLoginLoading(false);
+      showToast(translateAuthError(supabaseAuthError, 'Email atau kata sandi tidak valid'), 'error');
     });
   }
 
   // ------------------------------------------------------------------------
-  // 3. PIN AUTHENTICATION MODAL FOR PERSONAL MODE: IWAN (1912) & WADDA (2206)
+  // 3. SUPABASE AUTH CALLBACKS (Email Verification Redirect & Password Reset)
+  // ------------------------------------------------------------------------
+  const modalForgot = document.getElementById('modal-forgot-password');
+  const formForgot = document.getElementById('form-forgot-password');
+  const btnOpenForgot = document.getElementById('btn-open-forgot-password');
+  const btnCloseForgot = document.getElementById('btn-close-forgot-modal');
+  const forgotEmailInput = document.getElementById('forgot-email');
+  const btnSubmitForgot = document.getElementById('btn-submit-forgot');
+
+  const modalReset = document.getElementById('modal-reset-password');
+  const formReset = document.getElementById('form-reset-password');
+  const btnCloseReset = document.getElementById('btn-close-reset-modal');
+  const btnSubmitReset = document.getElementById('btn-submit-reset');
+
+  function toggleSimpleModal(modalEl, open) {
+    if (!modalEl) return;
+    if (open) {
+      modalEl.classList.remove('hidden');
+      modalEl.classList.add('flex');
+    } else {
+      modalEl.classList.add('hidden');
+      modalEl.classList.remove('flex');
+    }
+  }
+
+  if (btnOpenForgot) {
+    btnOpenForgot.addEventListener('click', () => {
+      const existingEmail = (document.getElementById('login-email')?.value || '').trim();
+      if (forgotEmailInput && existingEmail) forgotEmailInput.value = existingEmail;
+      toggleSimpleModal(modalForgot, true);
+      setTimeout(() => { if (forgotEmailInput) forgotEmailInput.focus(); }, 80);
+    });
+  }
+
+  if (btnCloseForgot) {
+    btnCloseForgot.addEventListener('click', () => toggleSimpleModal(modalForgot, false));
+  }
+  if (modalForgot) {
+    modalForgot.addEventListener('click', (e) => {
+      if (e.target === modalForgot) toggleSimpleModal(modalForgot, false);
+    });
+  }
+
+  if (formForgot) {
+    formForgot.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const targetEmail = (forgotEmailInput?.value || '').trim().toLowerCase();
+      if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+        showToast('Masukkan alamat email yang valid.', 'error');
+        return;
+      }
+
+      const sbClient = await window.ensureSupabaseReady(5000);
+      if (!sbClient) {
+        showToast('Server Supabase belum siap. Coba lagi.', 'error');
+        return;
+      }
+
+      if (btnSubmitForgot) {
+        btnSubmitForgot.disabled = true;
+        btnSubmitForgot.textContent = 'Mengirim...';
+      }
+
+      try {
+        const { error } = await sbClient.auth.resetPasswordForEmail(targetEmail, {
+          redirectTo: getAuthRedirectUrl()
+        });
+        if (error) {
+          showToast(translateAuthError(error, 'Gagal mengirim tautan reset'), 'error');
+        } else {
+          showToast(`Tautan reset kata sandi telah dikirim ke ${targetEmail}. Cek kotak masuk/Spam.`, 'success');
+          toggleSimpleModal(modalForgot, false);
+          formForgot.reset();
+        }
+      } catch (err) {
+        showToast(translateAuthError(err, 'Gagal mengirim tautan reset'), 'error');
+      } finally {
+        if (btnSubmitForgot) {
+          btnSubmitForgot.disabled = false;
+          btnSubmitForgot.textContent = 'Kirim Tautan Reset';
+        }
+      }
+    });
+  }
+
+  if (btnCloseReset) {
+    btnCloseReset.addEventListener('click', () => toggleSimpleModal(modalReset, false));
+  }
+
+  if (formReset) {
+    formReset.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const newPass = document.getElementById('reset-new-password')?.value || '';
+      const confirmPass = document.getElementById('reset-confirm-password')?.value || '';
+
+      if (newPass.length < 6) {
+        showToast('Kata sandi baru minimal 6 karakter.', 'error');
+        return;
+      }
+      if (newPass !== confirmPass) {
+        showToast('Konfirmasi kata sandi baru tidak cocok.', 'error');
+        return;
+      }
+
+      const sbClient = await window.ensureSupabaseReady(5000);
+      if (!sbClient) {
+        showToast('Server Supabase belum siap.', 'error');
+        return;
+      }
+
+      if (btnSubmitReset) {
+        btnSubmitReset.disabled = true;
+        btnSubmitReset.textContent = 'Menyimpan...';
+      }
+
+      try {
+        const { error } = await sbClient.auth.updateUser({ password: newPass });
+        if (error) {
+          showToast(translateAuthError(error, 'Gagal memperbarui kata sandi'), 'error');
+        } else {
+          showToast('Kata sandi berhasil diperbarui! Silakan masuk dengan sandi baru Anda.', 'success');
+          toggleSimpleModal(modalReset, false);
+          formReset.reset();
+          try { await sbClient.auth.signOut(); } catch (e) {}
+          try { window.history.replaceState(null, '', window.location.pathname); } catch (e) {}
+          showLoginTab();
+        }
+      } catch (err) {
+        showToast(translateAuthError(err, 'Gagal memperbarui kata sandi'), 'error');
+      } finally {
+        if (btnSubmitReset) {
+          btnSubmitReset.disabled = false;
+          btnSubmitReset.textContent = 'Simpan Sandi Baru';
+        }
+      }
+    });
+  }
+
+  // Subscribe to Supabase Auth callback events (Email Verification / Password Recovery)
+  (async function initSupabaseAuthCallbackListener() {
+    const sbClient = await window.ensureSupabaseReady(5000);
+    if (!sbClient || !sbClient.auth) return;
+
+    let callbackHandled = false;
+
+    const completeVerifiedCallbackLogin = async (session) => {
+      if (callbackHandled || !session || !session.user) return;
+      callbackHandled = true;
+
+      const sbUser = session.user;
+      const { row: sbRow, checked: sbChecked } = await window.fetchSupabaseUserProfile(sbUser.id, sbUser.email);
+      const { userObj, isMasterPartner } = buildSessionUser(sbUser, sbRow);
+
+      if (!isMasterPartner && sbRow && sbRow.status === 'suspended') {
+        await sbClient.auth.signOut();
+        showToast('Akun Anda dinonaktifkan oleh Administrator.', 'error');
+        return;
+      }
+
+      // If row wasn't saved earlier during signup, hydrate it from user_metadata right now
+      if (!sbRow && sbChecked) {
+        await window.syncUserToSupabaseCloud(userObj);
+      }
+
+      try {
+        window.history.replaceState(null, '', window.location.pathname);
+      } catch (e) {}
+
+      setCurrentUser(userObj, { skipCloudSync: true });
+      showToast('Email berhasil diverifikasi! Membuka Dashboard...', 'success');
+      setTimeout(() => { window.location.href = 'dashboard.html'; }, 600);
+    };
+
+    sbClient.auth.onAuthStateChange(async (event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        toggleSimpleModal(modalReset, true);
+        return;
+      }
+      if (event === 'SIGNED_IN' && isAuthCallback && !isRecoveryCallback && session) {
+        await completeVerifiedCallbackLogin(session);
+      }
+    });
+
+    if (isRecoveryCallback) {
+      toggleSimpleModal(modalReset, true);
+    } else if (isAuthCallback) {
+      try {
+        const { data } = await sbClient.auth.getSession();
+        if (data?.session) {
+          await completeVerifiedCallbackLogin(data.session);
+        }
+      } catch (e) {}
+    }
+  })();
+
+  // ------------------------------------------------------------------------
+  // 4. PIN AUTHENTICATION MODAL FOR PERSONAL MODE: IWAN (1912) & WADDA (2206)
   // ------------------------------------------------------------------------
   const PIN_CREDENTIALS = {
     iwan: '1912',
@@ -721,8 +1042,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && modalPinAuth && !modalPinAuth.classList.contains('hidden')) {
-      closePinModal();
+    if (e.key === 'Escape') {
+      if (modalPinAuth && !modalPinAuth.classList.contains('hidden')) closePinModal();
+      if (modalForgot && !modalForgot.classList.contains('hidden')) toggleSimpleModal(modalForgot, false);
+      if (modalReset && !modalReset.classList.contains('hidden')) toggleSimpleModal(modalReset, false);
     }
   });
 

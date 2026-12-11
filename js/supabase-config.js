@@ -62,6 +62,30 @@ window.isSupabaseConnected = function () {
          Boolean(window.SUPABASE_CONFIG.url);
 };
 
+// Wait until Supabase SDK client finishes initializing (safe for slow networks)
+window.ensureSupabaseReady = function (timeoutMs = 5000) {
+  if (window.supabaseClient) {
+    return Promise.resolve(window.supabaseClient);
+  }
+  const initialized = initSupabaseClient();
+  if (initialized) {
+    return Promise.resolve(initialized);
+  }
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const poll = setInterval(() => {
+      const client = window.supabaseClient || initSupabaseClient();
+      if (client) {
+        clearInterval(poll);
+        resolve(client);
+      } else if (Date.now() - start >= timeoutMs) {
+        clearInterval(poll);
+        resolve(null);
+      }
+    }, 80);
+  });
+};
+
 // Direct REST API Fallback (Guaranteed to work with zero dependencies)
 window.fetchSupabaseRest = async function (table, queryParams = '') {
   const cfg = window.SUPABASE_CONFIG || DEFAULT_SUPABASE_CONFIG;
