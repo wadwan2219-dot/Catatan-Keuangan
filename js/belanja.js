@@ -1,10 +1,13 @@
 /**
- * SaldoKu - Input Belanja Logic (belanja.js)
- * Manages expense input, category selection, real-time balance check & low-balance warning.
+ * SaldoKu - Input Belanja Logic (js/belanja.js)
+ * Manages expense input, pocket & wadah selection, real-time negative/deficit balance preview.
  */
 
 document.addEventListener('DOMContentLoaded', () => {
   const user = requireAuth();
+  if (!user) return;
+
+  const userId = user.memberId || user.uid || 'bersama';
 
   // Logout Handler
   const logoutBtn = document.getElementById('btn-logout');
@@ -20,8 +23,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const selectKategori = document.getElementById('belanja-kategori');
   const inputTanggal = document.getElementById('belanja-tanggal');
   const form = document.getElementById('form-belanja');
-  const previewNewSaldo = document.getElementById('preview-new-saldo');
-  const valCurrentSaldo = document.getElementById('val-current-saldo');
   const warningBanner = document.getElementById('warning-saldo-kurang');
 
   // Set default date to today
@@ -29,40 +30,49 @@ document.addEventListener('DOMContentLoaded', () => {
     inputTanggal.value = getTodayString();
   }
 
-  function reloadBalance() {
-    const currentStats = calculateUserBalance(user.uid);
-    if (valCurrentSaldo) {
-      valCurrentSaldo.textContent = formatRupiah(currentStats.sisaSaldo);
+  function getSelectedSumber() {
+    const radio = document.querySelector('input[name="belanja-sumber"]:checked');
+    return radio ? radio.value : 'kas';
+  }
+
+  function getSelectedWadah() {
+    const radio = document.querySelector('input[name="belanja-wadah"]:checked');
+    return radio ? radio.value : 'rekening';
+  }
+
+  // Live calculation preview & deficit/minus check matching chosen pocket and wadah
+  function updatePreview() {
+    const currentStats = calculateUserBalance(userId);
+    const rawVal = parseRupiah(inputNominal ? inputNominal.value : 0) || 0;
+    const sumber = getSelectedSumber();
+    const wadah = getSelectedWadah();
+
+    if (typeof updateExpenseSimulationUI === 'function') {
+      updateExpenseSimulationUI({
+        stats: currentStats,
+        nominal: rawVal,
+        kantong: sumber,
+        wadah: wadah,
+        els: {
+          box: document.getElementById('box-preview-belanja'),
+          pocketLabelEl: document.getElementById('preview-belanja-pocket-label'),
+          curPocketEl: document.getElementById('val-current-saldo'),
+          afterPocketEl: document.getElementById('preview-new-saldo'),
+          statusBadgeEl: document.getElementById('preview-belanja-status-badge'),
+          wadahLabelEl: document.getElementById('preview-belanja-wadah-label'),
+          curWadahEl: document.getElementById('preview-belanja-cur-wadah'),
+          afterWadahEl: document.getElementById('preview-belanja-after-wadah'),
+          warningEl: warningBanner
+        }
+      });
     }
+  }
+
+  function reloadBalance() {
     updatePreview();
   }
 
-  // Live calculation preview & Insufficient balance check
-  function updatePreview() {
-    const currentStats = calculateUserBalance(user.uid);
-    const rawVal = parseRupiah(inputNominal ? inputNominal.value : 0);
-    const newTotal = currentStats.sisaSaldo - rawVal;
-    
-    if (previewNewSaldo) {
-      previewNewSaldo.textContent = formatRupiah(newTotal);
-      if (newTotal < 0) {
-        previewNewSaldo.className = 'text-lg font-bold text-rose-400';
-      } else {
-        previewNewSaldo.className = 'text-lg font-bold text-slate-200';
-      }
-    }
-
-    // Toggle Warning Banner
-    if (warningBanner) {
-      if (rawVal > currentStats.sisaSaldo) {
-        warningBanner.classList.remove('hidden');
-      } else {
-        warningBanner.classList.add('hidden');
-      }
-    }
-  }
-
-  // Sync real-time Firestore DB
+  // Sync real-time Cloud DB
   reloadBalance();
   syncFirestoreData(() => reloadBalance());
 
@@ -79,6 +89,11 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // Re-run preview when switching pocket or payment method
+  document.querySelectorAll('input[name="belanja-sumber"], input[name="belanja-wadah"]').forEach(radio => {
+    radio.addEventListener('change', updatePreview);
+  });
+
   // Category Selector Buttons
   const categoryChips = document.querySelectorAll('.chip-kategori');
   categoryChips.forEach(chip => {
@@ -90,7 +105,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  // Submit Handler
+  // Submit Handler (explicitly permits negative / deficit balance)
   if (form) {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -109,26 +124,27 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
-      const radioSumber = document.querySelector('input[name="belanja-sumber"]:checked');
-      const sumberDana = radioSumber ? radioSumber.value : 'kas';
+      const sumberDana = getSelectedSumber();
+      const wadah = getSelectedWadah();
 
-      const currentStats = calculateUserBalance(user.uid);
+      const currentStats = calculateUserBalance(userId);
       const avail = sumberDana === 'kas' ? currentStats.saldoKas : currentStats.saldoTabungan;
+      const afterSaldo = avail - nominal;
       const pocketLabel = sumberDana === 'kas' ? 'Kas Siap Pakai' : 'Tabungan';
+      const wadahLabel = wadah === 'tunai' ? 'Tunai' : 'Bank';
 
-      // Warn if user proceeds with deficit in the chosen pocket
-      if (nominal > avail) {
-        showToast(`Peringatan: Saldo ${pocketLabel} tidak mencukupi (defisit).`, 'warning');
+      // Add to store & Cloud DB (allowed even when balance becomes negative)
+      await addBelanjaTransaction(userId, namaItem, nominal, kategori, tanggal, sumberDana, wadah);
+
+      if (afterSaldo < 0) {
+        showToast(`Pengeluaran ${namaItem} (${formatRupiah(nominal)}) dicatat. Saldo ${pocketLabel} kini ${formatRupiah(afterSaldo)} (Defisit).`, 'warning');
+      } else {
+        showToast(`Pengeluaran ${namaItem} (${formatRupiah(nominal)}) dipotong dari ${pocketLabel} (${wadahLabel}).`, 'success');
       }
-
-      // Add to store & Cloud DB
-      await addBelanjaTransaction(user.uid, namaItem, nominal, kategori, tanggal, sumberDana);
-
-      showToast(`Pengeluaran ${namaItem} (${formatRupiah(nominal)}) dipotong dari ${pocketLabel}.`, 'success');
 
       setTimeout(() => {
         window.location.href = getDashboardUrl();
-      }, 500);
+      }, 600);
     });
   }
 });

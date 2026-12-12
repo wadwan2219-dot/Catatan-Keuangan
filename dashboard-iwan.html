@@ -204,7 +204,7 @@
           </h2>
           <div class="flex items-center justify-between text-[11px] text-slate-400 mt-2">
             <span>Dana simpanan aman</span>
-            <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300">Tersimpan</span>
+            <span id="badge-status-tabungan" class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300">Tersimpan</span>
           </div>
           <!-- Sub-breakdown Bank vs Tunai -->
           <div class="flex items-center justify-between gap-1 pt-2.5 mt-2.5 border-t border-slate-800/80 text-[10.5px] font-mono">
@@ -238,6 +238,7 @@
           </h2>
           <div class="flex items-center justify-between text-[11px] text-slate-400 mt-2">
             <span>Kas Siap Pakai + Tabungan</span>
+            <span id="badge-status-aset" class="hidden px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">Defisit / Minus</span>
           </div>
           <!-- Sub-breakdown Total Bank vs Total Tunai -->
           <div class="flex items-center justify-between gap-1 pt-2.5 mt-2.5 border-t border-slate-800/80 text-[10.5px] font-mono">
@@ -552,7 +553,7 @@
   <!-- MODAL 2: CATAT PENGELUARAN                                          -->
   <!-- =================================================================== -->
   <div id="modal-pengeluaran" class="fixed inset-0 z-50 bg-[#060a14]/80 backdrop-blur-sm hidden items-center justify-center p-4">
-    <div class="w-full max-w-md bg-[#0c1427] border border-rose-500/30 rounded-2xl p-6 shadow-2xl space-y-4 animate-fade-in relative">
+    <div class="w-full max-w-md bg-[#0c1427] border border-rose-500/30 rounded-2xl p-6 max-h-[90vh] overflow-y-auto shadow-2xl space-y-4 animate-fade-in relative">
       
       <!-- Modal Header -->
       <div class="flex items-center justify-between border-b border-slate-800 pb-3">
@@ -634,8 +635,32 @@
         <!-- Nominal -->
         <div>
           <label for="pengeluaran-nominal" class="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">Nominal Pengeluaran (Rp) *</label>
-          <input type="text" id="pengeluaran-nominal" required placeholder="0"
-                 class="w-full px-4 py-2.5 rounded-xl bg-[#080d1a] border border-slate-700 text-white font-mono text-lg font-bold placeholder-slate-600 focus:outline-none focus:border-rose-500 transition-all">
+          <div class="relative">
+            <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-rose-400 font-mono text-sm font-black pointer-events-none">- Rp</span>
+            <input type="text" id="pengeluaran-nominal" required placeholder="0" inputmode="numeric"
+                   class="w-full pl-14 pr-4 py-2.5 rounded-xl bg-[#080d1a] border border-slate-700 text-rose-300 font-mono text-lg font-bold placeholder-slate-600 focus:outline-none focus:border-rose-500 transition-all">
+          </div>
+        </div>
+
+        <!-- Simulasi Saldo Real-Time (Mendukung Saldo Minus / Defisit) -->
+        <div id="box-preview-pengeluaran" class="p-3 rounded-xl bg-[#080d1a] border border-slate-800 space-y-2 transition-all">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-semibold text-slate-400">Estimasi <span id="preview-out-pocket-label" class="text-slate-200">Kas Siap Pakai</span>:</span>
+            <span id="preview-out-status-badge" class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">Aman</span>
+          </div>
+          <div class="flex items-center justify-between gap-2 font-mono text-xs">
+            <span class="text-slate-400">Saat ini: <strong id="preview-out-cur-pocket" class="text-slate-300">Rp 0</strong></span>
+            <span class="text-slate-600">→</span>
+            <strong id="preview-out-after-pocket" class="text-sm font-black text-white">Rp 0</strong>
+          </div>
+          <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-800/80 font-mono text-[11px]">
+            <span class="text-slate-500" id="preview-out-wadah-label">Kas Siap Pakai (Bank)</span>
+            <span>
+              <span id="preview-out-cur-wadah" class="text-slate-400">Rp 0</span>
+              <span class="text-slate-600 mx-1">→</span>
+              <strong id="preview-out-after-wadah" class="text-slate-200 font-bold">Rp 0</strong>
+            </span>
+          </div>
         </div>
 
         <!-- Kategori -->
@@ -993,9 +1018,9 @@
 
   <!-- JavaScript Modules -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="js/supabase-config.js?v=2.8.0"></script>
-  <script src="js/firebase-config.js?v=2.8.0"></script>
-  <script src="js/common.js?v=2.8.0"></script>
-  <script src="js/dashboard-iwan.js?v=2.8.0"></script>
+  <script src="js/supabase-config.js?v=2.8.1"></script>
+  <script src="js/firebase-config.js?v=2.8.1"></script>
+  <script src="js/common.js?v=2.8.1"></script>
+  <script src="js/dashboard-iwan.js?v=2.8.1"></script>
 </body>
 </html>

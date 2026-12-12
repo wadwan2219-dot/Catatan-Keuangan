@@ -396,7 +396,13 @@ document.addEventListener('DOMContentLoaded', () => {
   function updateSummaryHeader() {
     const stats = calculateUserBalance(userId);
     const saldoElem = document.getElementById('val-riwayat-saldo');
-    if (saldoElem) saldoElem.textContent = formatRupiah(stats.sisaSaldo);
+    if (saldoElem) {
+      if (typeof applyBalanceVisual === 'function') {
+        applyBalanceVisual(saldoElem, stats.sisaSaldo, 'text-emerald-400', 'text-rose-400');
+      } else {
+        saldoElem.textContent = formatRupiah(stats.sisaSaldo);
+      }
+    }
   }
 
   /**

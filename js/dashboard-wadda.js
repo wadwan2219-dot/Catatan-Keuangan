@@ -60,45 +60,43 @@ function loadWaddaDashboardMetrics() {
     ? filterTransactionsByCycle(transactions, cycleConfig, activeCyclePeriod)
     : transactions;
 
-  // 1. Update Card 1: Kas Siap Pakai
+  // 1. Update Card 1: Kas Siap Pakai Wadda
   const valKas = document.getElementById('val-saldo-kas');
   const badgeKas = document.getElementById('badge-status-kas');
-  if (valKas) valKas.textContent = formatRupiah(stats.saldoKas);
-  if (badgeKas) {
-    if (stats.saldoKas < 0) {
-      badgeKas.className = 'px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 text-rose-300';
-      badgeKas.textContent = 'Defisit';
-    } else {
-      badgeKas.className = 'px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-300';
-      badgeKas.textContent = 'Siap Pakai';
-    }
-  }
+  applyBalanceVisual(valKas, stats.saldoKas, 'text-white', 'text-rose-400');
+  updateBalanceStatusBadge(badgeKas, stats.saldoKas, 'Siap Pakai', 'px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-300');
 
   // Sub-breakdown Card 1 (Kas Bank vs Tunai)
   const subKasRekening = document.getElementById('sub-kas-rekening');
   const subKasTunai = document.getElementById('sub-kas-tunai');
-  if (subKasRekening) subKasRekening.textContent = formatRupiah(stats.kasRekening);
-  if (subKasTunai) subKasTunai.textContent = formatRupiah(stats.kasTunai);
+  applyBalanceVisual(subKasRekening, stats.kasRekening, 'text-slate-200', 'text-rose-400');
+  applyBalanceVisual(subKasTunai, stats.kasTunai, 'text-slate-200', 'text-rose-400');
 
   // 2. Update Card 2: Tabungan Wadda
   const valTabungan = document.getElementById('val-saldo-tabungan');
-  if (valTabungan) valTabungan.textContent = formatRupiah(stats.saldoTabungan);
+  const badgeTabungan = document.getElementById('badge-status-tabungan');
+  applyBalanceVisual(valTabungan, stats.saldoTabungan, 'text-emerald-400', 'text-rose-400');
+  updateBalanceStatusBadge(badgeTabungan, stats.saldoTabungan, 'Tersimpan', 'px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300');
 
   // Sub-breakdown Card 2 (Tabungan Bank vs Tunai)
   const subTabunganRekening = document.getElementById('sub-tabungan-rekening');
   const subTabunganTunai = document.getElementById('sub-tabungan-tunai');
-  if (subTabunganRekening) subTabunganRekening.textContent = formatRupiah(stats.tabunganRekening);
-  if (subTabunganTunai) subTabunganTunai.textContent = formatRupiah(stats.tabunganTunai);
+  applyBalanceVisual(subTabunganRekening, stats.tabunganRekening, 'text-slate-200', 'text-rose-400');
+  applyBalanceVisual(subTabunganTunai, stats.tabunganTunai, 'text-slate-200', 'text-rose-400');
 
   // 3. Update Card 3: Total Aset Wadda
   const valAset = document.getElementById('val-total-aset');
-  if (valAset) valAset.textContent = formatRupiah(stats.totalAset);
+  const badgeAset = document.getElementById('badge-status-aset');
+  applyBalanceVisual(valAset, stats.totalAset, 'text-white', 'text-rose-400');
+  if (badgeAset) {
+    badgeAset.classList.toggle('hidden', stats.totalAset >= 0);
+  }
 
   // Sub-breakdown Card 3 (Total Bank vs Total Tunai)
   const subTotalRekening = document.getElementById('sub-total-rekening');
   const subTotalTunai = document.getElementById('sub-total-tunai');
-  if (subTotalRekening) subTotalRekening.textContent = formatRupiah(stats.totalRekening);
-  if (subTotalTunai) subTotalTunai.textContent = formatRupiah(stats.totalTunai);
+  applyBalanceVisual(subTotalRekening, stats.totalRekening, 'text-slate-200', 'text-rose-400');
+  applyBalanceVisual(subTotalTunai, stats.totalTunai, 'text-slate-200', 'text-rose-400');
 
   // 4. Update Card 4: Total Pengeluaran (Siklus Aktif vs Akumulasi)
   const valBelanja = document.getElementById('val-total-belanja');
@@ -132,8 +130,14 @@ function loadWaddaDashboardMetrics() {
   // 6. Update Modals Available Balances
   const labelAvailKas = document.getElementById('label-avail-kas');
   const labelAvailTabungan = document.getElementById('label-avail-tabungan');
-  if (labelAvailKas) labelAvailKas.textContent = `Sisa: ${formatRupiah(stats.saldoKas)}`;
-  if (labelAvailTabungan) labelAvailTabungan.textContent = `Sisa: ${formatRupiah(stats.saldoTabungan)}`;
+  if (labelAvailKas) {
+    labelAvailKas.textContent = `Sisa: ${formatRupiah(stats.saldoKas)}`;
+    labelAvailKas.classList.toggle('text-rose-400', stats.saldoKas < 0);
+  }
+  if (labelAvailTabungan) {
+    labelAvailTabungan.textContent = `Sisa: ${formatRupiah(stats.saldoTabungan)}`;
+    labelAvailTabungan.classList.toggle('text-rose-400', stats.saldoTabungan < 0);
+  }
 
   // 7. Update Category Expense Analysis & Interactive Chart
   loadCategoryExpenseAnalysis();
@@ -851,7 +855,9 @@ function initWaddaModals(user) {
   if (btnOpenPengeluaran) {
     btnOpenPengeluaran.addEventListener('click', () => {
       if (inputTanggalOut) inputTanggalOut.value = getTodayString();
+      setSumberPengeluaran('kas');
       setWadahOut('rekening');
+      checkDefisit();
       toggleModal('modal-pengeluaran', true);
     });
   }
@@ -891,23 +897,33 @@ function initWaddaModals(user) {
 
   if (btnSumberKas) btnSumberKas.addEventListener('click', () => setSumberPengeluaran('kas'));
   if (btnSumberTabungan) btnSumberTabungan.addEventListener('click', () => setSumberPengeluaran('tabungan'));
-  if (btnWadahOutRekening) btnWadahOutRekening.addEventListener('click', () => setWadahOut('rekening'));
-  if (btnWadahOutTunai) btnWadahOutTunai.addEventListener('click', () => setWadahOut('tunai'));
+  if (btnWadahOutRekening) btnWadahOutRekening.addEventListener('click', () => { setWadahOut('rekening'); checkDefisit(); });
+  if (btnWadahOutTunai) btnWadahOutTunai.addEventListener('click', () => { setWadahOut('tunai'); checkDefisit(); });
 
-  // Live Deficit Check
+  // Live Deficit & Minus Simulation Check
   function checkDefisit() {
-    const rawVal = parseRupiah(inputNominalOut.value);
-    const target = inputSumberOut.value;
+    const nominal = parseRupiah(inputNominalOut ? inputNominalOut.value : 0) || 0;
+    const kantong = inputSumberOut ? inputSumberOut.value : 'kas';
+    const wadah = inputWadahOut ? inputWadahOut.value : 'rekening';
     const stats = calculateUserBalance('wadda');
-    const avail = target === 'kas' ? stats.saldoKas : stats.saldoTabungan;
-
-    if (boxWarning) {
-      if (rawVal > avail) {
-        boxWarning.classList.remove('hidden');
-        boxWarning.textContent = `Perhatian: Nominal (${formatRupiah(rawVal)}) melebihi sisa ${target === 'kas' ? 'Kas Siap Pakai' : 'Tabungan'} (${formatRupiah(avail)}).`;
-      } else {
-        boxWarning.classList.add('hidden');
+    if (typeof updateExpenseSimulationUI === 'function') {
+      updateExpenseSimulationUI({
+        stats,
+        nominal,
+        kantong,
+        wadah,
+        els: {
+        box: document.getElementById('box-preview-pengeluaran'),
+        pocketLabelEl: document.getElementById('preview-out-pocket-label'),
+        curPocketEl: document.getElementById('preview-out-cur-pocket'),
+        afterPocketEl: document.getElementById('preview-out-after-pocket'),
+        statusBadgeEl: document.getElementById('preview-out-status-badge'),
+        wadahLabelEl: document.getElementById('preview-out-wadah-label'),
+        curWadahEl: document.getElementById('preview-out-cur-wadah'),
+        afterWadahEl: document.getElementById('preview-out-after-wadah'),
+        warningEl: boxWarning
       }
+      });
     }
   }
 
@@ -1284,8 +1300,14 @@ function initCycleControls(userId) {
     const radioTransfer = modal.querySelector('input[value="transfer_to_savings"]');
     const radioResetZero = modal.querySelector('input[value="reset_kas_zero"]');
 
+    if (balanceElem) applyBalanceVisual(balanceElem, sisaKas, 'text-emerald-300', 'text-rose-400');
     if (sisaKas <= 0) {
-      if (zeroNotice) zeroNotice.classList.remove('hidden');
+      if (zeroNotice) {
+        zeroNotice.classList.remove('hidden');
+        zeroNotice.textContent = sisaKas < 0
+          ? `Saldo kas saat ini sedang minus (${formatRupiah(sisaKas)}). Posisi defisit akan tetap terbawa (rollover) ke siklus baru hingga tertutup pemasukan baru.`
+          : 'Saldo kas saat ini Rp 0. Tidak ada sisa kas yang perlu dialihkan, siklus baru akan dimulai langsung dari nol.';
+      }
       if (radioTransfer) radioTransfer.disabled = true;
       if (radioResetZero) radioResetZero.disabled = true;
       if (radioRollover) radioRollover.checked = true;

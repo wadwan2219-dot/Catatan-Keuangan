@@ -108,14 +108,8 @@
     <div class="glass-card p-6 sm:p-8 glow-rose relative overflow-hidden">
       
       <!-- Warning Banner for Insufficient Balance (Hidden by default) -->
-      <div id="warning-saldo-kurang" class="hidden mb-6 p-4 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-medium flex items-center gap-3 animate-fade-in">
-        <svg class="w-5 h-5 text-amber-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-        </svg>
-        <div>
-          <strong class="font-bold block text-sm">Saldo Tidak Mencukupi</strong>
-          Nominal pengeluaran melampaui saldo kas saat ini.
-        </div>
+      <div id="warning-saldo-kurang" class="hidden mb-6 p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-medium leading-relaxed animate-fade-in">
+        Perhatian: Saldo kantong akan menjadi minus. Transaksi tetap bisa disimpan.
       </div>
 
       <form id="form-belanja" class="space-y-6">
@@ -135,9 +129,9 @@
             Nominal Pengeluaran (Rp) *
           </label>
           <div class="relative">
-            <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-lg">Rp</span>
-            <input type="text" id="belanja-nominal" required placeholder="0"
-                   class="w-full pl-12 pr-4 py-3.5 rounded-xl bg-slate-900/80 border border-rose-500/40 text-rose-300 text-xl font-bold placeholder-slate-600 focus:outline-none focus:border-rose-400 focus:ring-2 focus:ring-rose-500/30 transition-all">
+            <span class="absolute left-4 top-1/2 -translate-y-1/2 text-rose-400 font-mono font-black text-base pointer-events-none">- Rp</span>
+            <input type="text" id="belanja-nominal" required placeholder="0" inputmode="numeric"
+                   class="w-full pl-16 pr-4 py-3.5 rounded-xl bg-slate-900/80 border border-rose-500/40 text-rose-300 font-mono text-xl font-bold placeholder-slate-600 focus:outline-none focus:border-rose-400 focus:ring-2 focus:ring-rose-500/30 transition-all">
           </div>
         </div>
 
@@ -159,6 +153,29 @@
               <div class="text-xs">
                 <span class="font-bold text-emerald-300 block">Tabungan</span>
                 <span class="text-[11px] text-slate-400">Tarik dari simpanan terencana/darurat</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Pilihan Metode Pembayaran (Wadah Dana) -->
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-2">
+            Metode Pembayaran *
+          </label>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="flex items-center gap-3 p-3 rounded-xl border border-indigo-500/40 bg-indigo-500/10 cursor-pointer">
+              <input type="radio" name="belanja-wadah" value="rekening" checked class="text-indigo-500 focus:ring-0">
+              <div class="text-xs">
+                <span class="font-bold text-indigo-300 block">Transfer / Bank / QRIS</span>
+                <span class="text-[11px] text-slate-400">Potong saldo rekening digital</span>
+              </div>
+            </label>
+            <label class="flex items-center gap-3 p-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 cursor-pointer">
+              <input type="radio" name="belanja-wadah" value="tunai" class="text-emerald-500 focus:ring-0">
+              <div class="text-xs">
+                <span class="font-bold text-emerald-300 block">Uang Tunai (Cash)</span>
+                <span class="text-[11px] text-slate-400">Potong uang tunai di dompet</span>
               </div>
             </label>
           </div>
@@ -201,14 +218,26 @@
                  class="w-full px-4 py-3 rounded-xl bg-slate-900/80 border border-slate-700/70 text-slate-100 text-sm focus:outline-none focus:border-rose-500 transition-all">
         </div>
 
-        <!-- Real-Time Balance Preview Box -->
-        <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between">
-          <div>
-            <span class="text-xs text-slate-400 block">Saldo Saat Ini: <strong id="val-current-saldo" class="text-slate-200">Rp 0</strong></span>
-            <span class="text-xs text-rose-400 font-semibold mt-0.5 block">Estimasi Saldo Akhir:</span>
+        <!-- Real-Time Balance Preview Box (Mendukung Saldo Minus / Defisit) -->
+        <div id="box-preview-belanja" class="p-4 rounded-xl bg-[#080d1a] border border-slate-800 space-y-2.5 transition-all">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-slate-400">Estimasi <span id="preview-belanja-pocket-label" class="text-slate-200">Kas Siap Pakai</span>:</span>
+            <span id="preview-belanja-status-badge" class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">Aman</span>
           </div>
-          <div id="preview-new-saldo" class="text-xl font-black text-slate-200">
-            Rp 0
+          <div class="flex items-center justify-between gap-2 font-mono">
+            <span class="text-xs text-slate-400">Saat ini: <strong id="val-current-saldo" class="text-slate-200">Rp 0</strong></span>
+            <span class="text-slate-600">→</span>
+            <div id="preview-new-saldo" class="text-xl font-black text-white">
+              Rp 0
+            </div>
+          </div>
+          <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 font-mono text-xs">
+            <span class="text-slate-500" id="preview-belanja-wadah-label">Kas Siap Pakai (Bank)</span>
+            <span>
+              <span id="preview-belanja-cur-wadah" class="text-slate-400">Rp 0</span>
+              <span class="text-slate-600 mx-1">→</span>
+              <strong id="preview-belanja-after-wadah" class="text-slate-200 font-bold">Rp 0</strong>
+            </span>
           </div>
         </div>
 
@@ -225,9 +254,9 @@
 
   <!-- JavaScript Modules -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="js/supabase-config.js?v=2.8.0"></script>
-  <script src="js/firebase-config.js?v=2.8.0"></script>
-  <script src="js/common.js?v=2.8.0"></script>
-  <script src="js/belanja.js?v=2.8.0"></script>
+  <script src="js/supabase-config.js?v=2.8.1"></script>
+  <script src="js/firebase-config.js?v=2.8.1"></script>
+  <script src="js/common.js?v=2.8.1"></script>
+  <script src="js/belanja.js?v=2.8.1"></script>
 </body>
 </html>

@@ -369,8 +369,14 @@ function initTutupBukuModal(userId) {
     const radioTransfer = modal.querySelector('input[value="transfer_to_savings"]');
     const radioResetZero = modal.querySelector('input[value="reset_kas_zero"]');
 
+    if (balanceElem) applyBalanceVisual(balanceElem, sisaKas, 'text-cyan-300', 'text-rose-400');
     if (sisaKas <= 0) {
-      if (zeroNotice) zeroNotice.classList.remove('hidden');
+      if (zeroNotice) {
+        zeroNotice.classList.remove('hidden');
+        zeroNotice.textContent = sisaKas < 0
+          ? `Saldo kas saat ini sedang minus (${formatRupiah(sisaKas)}). Posisi defisit akan tetap terbawa (rollover) ke siklus baru hingga tertutup pemasukan baru.`
+          : 'Saldo kas saat ini Rp 0. Tidak ada sisa kas yang perlu dialihkan, siklus baru akan dimulai langsung dari nol.';
+      }
       if (radioTransfer) radioTransfer.disabled = true;
       if (radioResetZero) radioResetZero.disabled = true;
       if (radioRollover) radioRollover.checked = true;

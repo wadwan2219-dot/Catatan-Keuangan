@@ -927,7 +927,7 @@ async function addTabunganTransaction(userId, jumlah, keterangan, tanggal, kanto
   const fullGroupId = `${baseGroupId}:${pocket}:${wadahClean}`;
 
   const newItem = {
-    id: 'tab_' + Date.now(),
+    id: 'tab_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
     user_id: userId || (currentUser ? currentUser.uid : 'bersama'),
     group_id: fullGroupId,
     jumlah: Number(jumlah),
@@ -990,7 +990,7 @@ async function addBelanjaTransaction(userId, nama_item, jumlah, kategori, tangga
   const fullGroupId = `${baseGroupId}:${pocketSource}:${wadahClean}`;
 
   const newItem = {
-    id: 'bel_' + Date.now(),
+    id: 'bel_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
     user_id: userId || (currentUser ? currentUser.uid : 'bersama'),
     group_id: fullGroupId,
     nama_item: nama_item,
@@ -1512,3 +1512,103 @@ window.saveUserCycleConfig = saveUserCycleConfig;
 window.filterTransactionsByCycle = filterTransactionsByCycle;
 window.closeCurrentCycle = closeCurrentCycle;
 window.checkAndApplyAutoReset = checkAndApplyAutoReset;
+
+// --------------------------------------------------------------------------
+// 9. Shared Negative Balance & Real-Time Expense Deficit Simulation Helpers
+// --------------------------------------------------------------------------
+function applyBalanceVisual(el, value, positiveColorClass = 'text-white', negativeColorClass = 'text-rose-400') {
+  if (!el) return;
+  const num = Number(value) || 0;
+  el.textContent = formatRupiah(num);
+  const posTokens = String(positiveColorClass || '').split(' ').filter(Boolean);
+  const negTokens = String(negativeColorClass || '').split(' ').filter(Boolean);
+  if (num < 0) {
+    if (posTokens.length) el.classList.remove(...posTokens);
+    if (negTokens.length) el.classList.add(...negTokens);
+  } else {
+    if (negTokens.length) el.classList.remove(...negTokens);
+    if (posTokens.length) el.classList.add(...posTokens);
+  }
+}
+
+function updateBalanceStatusBadge(badgeEl, value, positiveLabel, positiveClassName) {
+  if (!badgeEl) return;
+  const num = Number(value) || 0;
+  if (num < 0) {
+    badgeEl.className = 'px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30';
+    badgeEl.textContent = 'Defisit / Minus';
+  } else {
+    badgeEl.className = positiveClassName;
+    badgeEl.textContent = positiveLabel;
+  }
+}
+
+function updateExpenseSimulationUI({ stats, nominal = 0, kantong = 'kas', wadah = 'rekening', els = {} }) {
+  if (!stats) return;
+  const amt = Math.max(0, Number(nominal) || 0);
+  const isTabungan = kantong === 'tabungan';
+  const isTunai = wadah === 'tunai';
+
+  const pocketName = isTabungan ? 'Tabungan' : 'Kas Siap Pakai';
+  const wadahName = isTunai ? 'Tunai' : 'Bank';
+
+  const availPocket = isTabungan ? Number(stats.saldoTabungan || 0) : Number(stats.saldoKas || 0);
+  const afterPocket = availPocket - amt;
+
+  const availWadah = isTabungan
+    ? (isTunai ? Number(stats.tabunganTunai || 0) : Number(stats.tabunganRekening || 0))
+    : (isTunai ? Number(stats.kasTunai || 0) : Number(stats.kasRekening || 0));
+  const afterWadah = availWadah - amt;
+
+  if (els.pocketLabelEl) els.pocketLabelEl.textContent = pocketName;
+  if (els.wadahLabelEl) els.wadahLabelEl.textContent = `${pocketName} (${wadahName})`;
+
+  applyBalanceVisual(els.curPocketEl, availPocket, 'text-slate-300', 'text-rose-400');
+  applyBalanceVisual(els.afterPocketEl, afterPocket, 'text-white', 'text-rose-400');
+  applyBalanceVisual(els.curWadahEl, availWadah, 'text-slate-400', 'text-rose-400');
+  applyBalanceVisual(els.afterWadahEl, afterWadah, 'text-slate-200', 'text-rose-400');
+
+  if (els.box) {
+    if (afterPocket < 0) {
+      els.box.className = 'p-3 rounded-xl bg-rose-500/10 border border-rose-500/35 space-y-2 transition-all';
+    } else if (afterWadah < 0) {
+      els.box.className = 'p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-2 transition-all';
+    } else {
+      els.box.className = 'p-3 rounded-xl bg-[#080d1a] border border-slate-800 space-y-2 transition-all';
+    }
+  }
+
+  if (els.statusBadgeEl) {
+    if (afterPocket < 0) {
+      els.statusBadgeEl.className = 'px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 border border-rose-500/40 text-rose-300';
+      els.statusBadgeEl.textContent = 'Saldo Minus';
+    } else if (afterWadah < 0) {
+      els.statusBadgeEl.className = 'px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 border border-amber-500/40 text-amber-300';
+      els.statusBadgeEl.textContent = `${wadahName} Minus`;
+    } else if (afterPocket === 0 && amt > 0) {
+      els.statusBadgeEl.className = 'px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 border border-amber-500/30 text-amber-300';
+      els.statusBadgeEl.textContent = 'Saldo Habis (Rp 0)';
+    } else {
+      els.statusBadgeEl.className = 'px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 border border-emerald-500/30 text-emerald-300';
+      els.statusBadgeEl.textContent = 'Aman';
+    }
+  }
+
+  if (els.warningEl) {
+    if (amt > 0 && afterPocket < 0) {
+      els.warningEl.classList.remove('hidden');
+      els.warningEl.textContent = `Perhatian: Saldo ${pocketName} akan menjadi minus (${formatRupiah(afterPocket)}). Transaksi tetap bisa disimpan dan akan otomatis tertutup saat pemasukan baru masuk.`;
+    } else if (amt > 0 && afterWadah < 0) {
+      els.warningEl.classList.remove('hidden');
+      els.warningEl.textContent = `Perhatian: Saldo wadah ${wadahName} pada ${pocketName} akan menjadi minus (${formatRupiah(afterWadah)}). Transaksi tetap bisa disimpan.`;
+    } else {
+      els.warningEl.classList.add('hidden');
+    }
+  }
+
+  return { availPocket, afterPocket, availWadah, afterWadah };
+}
+
+window.applyBalanceVisual = applyBalanceVisual;
+window.updateBalanceStatusBadge = updateBalanceStatusBadge;
+window.updateExpenseSimulationUI = updateExpenseSimulationUI;
