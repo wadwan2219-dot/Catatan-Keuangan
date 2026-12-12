@@ -1612,3 +1612,211 @@ function updateExpenseSimulationUI({ stats, nominal = 0, kantong = 'kas', wadah 
 window.applyBalanceVisual = applyBalanceVisual;
 window.updateBalanceStatusBadge = updateBalanceStatusBadge;
 window.updateExpenseSimulationUI = updateExpenseSimulationUI;
+
+// --------------------------------------------------------------------------
+// 10. Dynamic Workspace Context & Narrative Engine (Solo vs Partner / Joint)
+// --------------------------------------------------------------------------
+function getShortDisplayName(fullName, email) {
+  const raw = String(fullName || '').trim();
+  if (raw) {
+    // Remove legacy "(Akun Bersama)" suffix if present
+    const cleaned = raw.replace(/\s*\(Akun Bersama\)\s*/gi, '').trim();
+    if (cleaned) return cleaned;
+  }
+  if (email) return String(email).split('@')[0];
+  return 'Pengguna';
+}
+
+function getWorkspaceNarrative(user, membersList = null) {
+  if (!user) user = getCurrentUser() || {};
+  const isMaster = isMasterJointUser(user);
+  const displayName = getShortDisplayName(user.nama, user.email);
+  const initial = (displayName.charAt(0) || 'U').toUpperCase();
+
+  // Determine member list: explicit membersList from cloud is authoritative over cached flags
+  const hasExplicitMembers = Array.isArray(membersList);
+  const members = hasExplicitMembers
+    ? membersList
+    : (Array.isArray(user.workspaceMembers) ? user.workspaceMembers : []);
+
+  const hasPartner = isMaster
+    || (hasExplicitMembers ? members.length >= 2 : (members.length >= 2 || user.hasPartner === true));
+
+  if (hasPartner) {
+    let pairLabel = 'Iwan & Wadda';
+    if (!isMaster && members.length >= 2) {
+      const names = members
+        .map(m => getShortDisplayName(m.nama, m.email))
+        .filter(Boolean);
+      if (names.length === 2) {
+        pairLabel = `${names[0]} & ${names[1]}`;
+      } else if (names.length > 2) {
+        pairLabel = `${names[0]}, ${names[1]} & ${names.length - 2} Lainnya`;
+      } else {
+        pairLabel = `${displayName} & Pasangan`;
+      }
+    } else if (!isMaster) {
+      pairLabel = `${displayName} & Pasangan`;
+    }
+
+    return {
+      isJointActive: true,
+      isMaster,
+      displayName,
+      avatarInitial: isMaster ? 'B' : initial,
+      pairLabel,
+      pageTitle: `SaldoKu - Dashboard Bersama (${pairLabel})`,
+      headerName: isMaster ? (user.nama || 'Akun Bersama') : displayName,
+      headerSub: isMaster ? 'Iwan & Wadda' : (user.email || pairLabel),
+      roleLabel: 'Akun Bersama',
+      heroBadge: `Akun Bersama (${pairLabel})`,
+      heroTitle: 'Manajemen Kas Bersama',
+      heroSubtitle: `Pencatatan kas operasional bersama ${pairLabel}, simpanan bersama, dan pos pengeluaran.`,
+      kasSubtitle: 'Kas operasional bersama',
+      tabunganTitle: 'Tabungan Bersama',
+      tabunganSubtitle: 'Simpanan jangka panjang bersama',
+      asetTitle: 'Total Aset Bersama',
+      komposisiTitle: 'Komposisi Dana Bersama',
+      komposisiSubtitle: 'Perbandingan alokasi Kas Siap Pakai vs Tabungan Bersama.',
+      kategoriSubtitle: 'Rincian pemakaian dana bersama (Bensin, Makanan, Tagihan, Belanja, dll).',
+      transaksiTitle: 'Aktivitas Transaksi Bersama',
+      transaksiSubtitle: 'Daftar mutasi arus kas siap pakai dan tabungan bersama.',
+      transaksiEmptySubtitle: 'Catatan mutasi kas dan simpanan bersama akan tampil di sini.',
+      modalInTitle: 'Catat Pemasukan Bersama',
+      modalInTabunganLabel: 'Tabungan Bersama',
+      modalInKasHint: 'Dana masuk langsung menambah Kas Siap Pakai bersama.',
+      modalInTabunganHint: 'Dana masuk langsung dialokasikan ke Tabungan Bersama aman.',
+      modalInPlaceholder: 'Contoh: Iuran bersama, pembagian kas, tabungan bulanan',
+      modalInDefaultNote: 'Pemasukan Kas Bersama',
+      modalOutTitle: 'Catat Pengeluaran Bersama',
+      modalOutTabunganLabel: 'Tabungan Bersama',
+      modalOutKasHint: 'Pengeluaran bersama dipotong dari Kas Siap Pakai.',
+      modalOutTabunganHint: 'Pengeluaran khusus yang diambil langsung dari Tabungan Bersama.',
+      modalTransferKasToTab: 'Kas Siap Pakai → Tabungan Bersama',
+      modalTransferTabToKas: 'Tabungan Bersama → Kas Siap Pakai',
+      modalEditTabunganLabel: 'Tabungan Bersama',
+      modalEditExpenseTitle: 'Edit Pengeluaran Bersama',
+      modalEditIncomeTitle: 'Edit Pemasukan Bersama',
+      confirmDeleteText: 'Hapus transaksi bersama ini?',
+      debtWidgetTitle: `Posisi Hutang Bersih (${pairLabel})`
+    };
+  }
+
+  // Individual / Solo Account Narrative (user hasn't paired with a partner yet)
+  return {
+    isJointActive: false,
+    isMaster: false,
+    displayName,
+    avatarInitial: initial,
+    pairLabel: displayName,
+    pageTitle: `SaldoKu - Dashboard ${displayName}`,
+    headerName: displayName,
+    headerSub: user.email || 'Akun Pribadi',
+    roleLabel: 'Akun Pribadi',
+    heroBadge: 'Dompet Pribadi',
+    heroTitle: `Halo, ${displayName}`,
+    heroSubtitle: 'Kelola kas harian, tabungan pribadi, dan catatan pengeluaran Anda dengan rapi.',
+    kasSubtitle: 'Kas operasional harian Anda',
+    tabunganTitle: 'Tabungan Pribadi',
+    tabunganSubtitle: 'Simpanan jangka panjang Anda',
+    asetTitle: 'Total Aset Anda',
+    komposisiTitle: 'Komposisi Dana Anda',
+    komposisiSubtitle: 'Perbandingan alokasi Kas Siap Pakai vs Tabungan Pribadi.',
+    kategoriSubtitle: 'Rincian pemakaian dana Anda (Bensin, Makanan, Tagihan, Belanja, dll).',
+    transaksiTitle: 'Aktivitas Transaksi Anda',
+    transaksiSubtitle: 'Daftar mutasi arus kas siap pakai dan tabungan Anda.',
+    transaksiEmptySubtitle: 'Catatan mutasi kas dan simpanan Anda akan tampil di sini.',
+    modalInTitle: 'Catat Pemasukan',
+    modalInTabunganLabel: 'Tabungan',
+    modalInKasHint: 'Dana masuk langsung menambah Kas Siap Pakai Anda.',
+    modalInTabunganHint: 'Dana masuk langsung dialokasikan ke Tabungan aman Anda.',
+    modalInPlaceholder: 'Contoh: Gaji, uang saku, pemasukan harian, bonus',
+    modalInDefaultNote: 'Pemasukan Kas',
+    modalOutTitle: 'Catat Pengeluaran',
+    modalOutTabunganLabel: 'Tabungan',
+    modalOutKasHint: 'Pengeluaran harian dipotong dari Kas Siap Pakai Anda.',
+    modalOutTabunganHint: 'Pengeluaran khusus yang diambil langsung dari Tabungan Anda.',
+    modalTransferKasToTab: 'Kas Siap Pakai → Tabungan',
+    modalTransferTabToKas: 'Tabungan → Kas Siap Pakai',
+    modalEditTabunganLabel: 'Tabungan',
+    modalEditExpenseTitle: 'Edit Pengeluaran',
+    modalEditIncomeTitle: 'Edit Pemasukan',
+    confirmDeleteText: 'Hapus transaksi ini?',
+    debtWidgetTitle: 'Posisi Hutang Bersih'
+  };
+}
+
+async function resolveWorkspaceMembers(user) {
+  if (!user) user = getCurrentUser();
+  if (!user) return { members: [], hasPartner: false };
+
+  if (isMasterJointUser(user)) {
+    return {
+      members: [
+        { id: 'iwan', nama: 'Iwan', email: 'iwan@pribadi.com' },
+        { id: 'wadda', nama: 'Wadda', email: 'wadda@pribadi.com' }
+      ],
+      hasPartner: true
+    };
+  }
+
+  // Personal PIN modes (Iwan/Wadda) are strictly individual
+  if (user.role === 'personal' || user.uid === 'iwan' || user.uid === 'wadda' || user.memberId === 'iwan' || user.memberId === 'wadda') {
+    return { members: [{ id: user.uid, nama: user.nama, email: user.email }], hasPartner: false };
+  }
+
+  const workspaceId = getActiveWorkspaceId(user);
+  const client = window.supabaseClient || (typeof window.ensureSupabaseReady === 'function' ? await window.ensureSupabaseReady(3000) : null);
+
+  if (client && workspaceId && workspaceId !== 'guest_workspace' && workspaceId !== 'admin_workspace') {
+    try {
+      const { data: rows, error } = await client
+        .from('users')
+        .select('id, nama, email, status, created_at')
+        .eq('workspace_id', workspaceId);
+
+      if (!error && Array.isArray(rows)) {
+        // Sort by created_at ascending so workspace creator appears first consistently
+        const sortedRows = [...rows].sort((a, b) => {
+          const ta = a && a.created_at ? Date.parse(a.created_at) || 0 : 0;
+          const tb = b && b.created_at ? Date.parse(b.created_at) || 0 : 0;
+          return ta - tb;
+        });
+
+        // Deduplicate by lowercase email and exclude suspended accounts
+        const seen = new Map();
+        sortedRows.forEach(r => {
+          if (r && r.status !== 'suspended') {
+            const key = (r.email || r.id || '').toLowerCase().trim();
+            if (key && !seen.has(key)) {
+              seen.set(key, { id: r.id, nama: r.nama, email: r.email, created_at: r.created_at });
+            }
+          }
+        });
+        const uniqueMembers = Array.from(seen.values());
+        const hasPartner = uniqueMembers.length >= 2;
+
+        // Cache on session so subsequent page transitions render instantly without flicker
+        const sess = getCurrentUser();
+        if (sess && sess.uid === user.uid) {
+          sess.workspaceMembers = uniqueMembers;
+          sess.hasPartner = hasPartner;
+          localStorage.setItem('saldoku_user_session', JSON.stringify(sess));
+        }
+
+        return { members: uniqueMembers, hasPartner };
+      }
+    } catch (e) {}
+  }
+
+  // Fallback to cached session members if offline
+  const cachedMembers = Array.isArray(user.workspaceMembers) ? user.workspaceMembers : [];
+  return {
+    members: cachedMembers,
+    hasPartner: cachedMembers.length >= 2 || user.hasPartner === true
+  };
+}
+
+window.getShortDisplayName = getShortDisplayName;
+window.getWorkspaceNarrative = getWorkspaceNarrative;
+window.resolveWorkspaceMembers = resolveWorkspaceMembers;

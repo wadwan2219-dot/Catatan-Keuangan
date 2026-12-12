@@ -63,12 +63,20 @@ function initCutoffSelectOptions() {
 }
 
 /**
- * Render user profile summary
+ * Render user profile summary (adaptive: Personal PIN vs Solo vs Partner Joint)
  */
-function renderUserProfile(user) {
-  const displayName = user.nama || (user.memberId ? user.memberId.toUpperCase() : user.email.split('@')[0]);
+function renderUserProfile(user, membersList = null) {
+  const isPersonalPin = user.role === 'personal' || user.memberId === 'iwan' || user.memberId === 'wadda' || user.uid === 'iwan' || user.uid === 'wadda';
+  const isAdmin = user.role === 'admin' || user.role === 'superadmin';
+  const narrative = (!isPersonalPin && !isAdmin && typeof getWorkspaceNarrative === 'function')
+    ? getWorkspaceNarrative(user, membersList)
+    : null;
+
+  const displayName = narrative
+    ? narrative.displayName
+    : (user.nama || (user.memberId ? user.memberId.toUpperCase() : (user.email ? user.email.split('@')[0] : 'Pengguna')));
   const displayEmail = user.email || 'user@saldoku.id';
-  const initial = displayName.charAt(0).toUpperCase();
+  const initial = narrative ? narrative.avatarInitial : (displayName.charAt(0) || 'U').toUpperCase();
 
   const headerAvatar = document.getElementById('header-avatar');
   const headerName = document.getElementById('header-user-name');
@@ -78,16 +86,22 @@ function renderUserProfile(user) {
   if (headerName) headerName.textContent = displayName;
 
   let roleLabel = 'Mode Personal';
-  if (user.role === 'admin' || user.role === 'superadmin') {
+  let badgeRoleLabel = 'Mode Personal';
+  if (isAdmin) {
     roleLabel = 'Super Administrator';
-  } else if (user.role === 'partner' || user.isJoint) {
-    roleLabel = 'Akun Bersama (Partner)';
+    badgeRoleLabel = 'Super Administrator';
+  } else if (isPersonalPin) {
+    roleLabel = 'Mode Personal';
+    badgeRoleLabel = 'Mode Personal';
+  } else if (narrative) {
+    roleLabel = narrative.roleLabel;
+    badgeRoleLabel = narrative.isJointActive ? narrative.heroBadge : 'Akun Pribadi';
   }
 
   if (headerRole) headerRole.textContent = roleLabel;
 
   const cardRoleBadge = document.getElementById('card-role-badge');
-  if (cardRoleBadge) cardRoleBadge.textContent = roleLabel;
+  if (cardRoleBadge) cardRoleBadge.textContent = badgeRoleLabel;
 
   const profileName = document.getElementById('profile-display-name');
   const profileEmail = document.getElementById('profile-display-email');
@@ -95,7 +109,35 @@ function renderUserProfile(user) {
 
   if (profileName) profileName.textContent = displayName;
   if (profileEmail) profileEmail.textContent = displayEmail;
-  if (profileWorkspace) profileWorkspace.textContent = user.groupId || user.workspace_id || 'pribadi_' + (user.memberId || user.uid);
+  if (profileWorkspace) {
+    const inviteCode = user.inviteCode || user.features?.invite_code || '';
+    if (isAdmin) {
+      profileWorkspace.textContent = 'admin_workspace';
+    } else if (isPersonalPin) {
+      profileWorkspace.textContent = `Dompet Personal (${displayName})`;
+    } else if (narrative && narrative.isMaster) {
+      profileWorkspace.textContent = 'Akun Bersama (Iwan & Wadda)';
+    } else if (narrative && narrative.isJointActive) {
+      profileWorkspace.textContent = inviteCode
+        ? `Dompet Bersama (${narrative.pairLabel} • ${inviteCode})`
+        : `Dompet Bersama (${narrative.pairLabel})`;
+    } else {
+      profileWorkspace.textContent = inviteCode
+        ? `Dompet Pribadi (${inviteCode})`
+        : 'Dompet Pribadi';
+    }
+  }
+
+  // Refresh member count asynchronously from Supabase on initial call
+  if (membersList === null && !isPersonalPin && !isAdmin && typeof resolveWorkspaceMembers === 'function') {
+    resolveWorkspaceMembers(user).then((ws) => {
+      if (ws && Array.isArray(ws.members)) {
+        user.workspaceMembers = ws.members;
+        user.hasPartner = ws.hasPartner;
+        renderUserProfile(user, ws.members);
+      }
+    }).catch(() => {});
+  }
 }
 
 /**

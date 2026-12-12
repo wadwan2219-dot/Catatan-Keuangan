@@ -1,6 +1,6 @@
 /**
- * SaldoKu - Dashboard Akun Bersama (dashboard.js)
- * Dual-Pocket Financial Engine: Kas Siap Pakai vs Tabungan Bersama (Iwan & Wadda).
+ * SaldoKu - Dashboard Keuangan Dinamis (dashboard.js)
+ * Dual-Pocket Financial Engine: adaptif untuk Akun Pribadi (solo) maupun Akun Bersama (pasangan).
  * Real-time Supabase / Firestore sync, category expense analysis, interactive modals.
  * Mengikuti standar UI/UX Pro Max (Zero AI Slop, clean typography, SVG icons only).
  */
@@ -9,6 +9,136 @@ let activeTransactionFilter = 'all';
 let dashboardCategoryChart = null;
 let selectedExpenseMonth = 'current'; // 'current' | 'YYYY-MM' | 'all'
 let activeCategoryFilter = null;
+let currentWorkspaceNarrative = null;
+let workspaceMembersRealtimeChannel = null;
+
+function applyWorkspaceNarrative(user, membersList = null) {
+  if (!user) user = getCurrentUser();
+  if (!user || typeof getWorkspaceNarrative !== 'function') return null;
+
+  const n = getWorkspaceNarrative(user, membersList);
+  currentWorkspaceNarrative = n;
+
+  document.title = n.pageTitle;
+
+  const setText = (id, text) => {
+    const el = document.getElementById(id);
+    if (el && typeof text === 'string') el.textContent = text;
+  };
+
+  // Header Identity
+  setText('user-avatar-initial', n.avatarInitial);
+  setText('user-display-name', n.headerName);
+  setText('user-display-email', n.headerSub);
+
+  // Header Invite Pill Copy
+  setText('label-invite-code-prefix', n.isJointActive ? 'Kode Bersama:' : 'Undang Pasangan:');
+  const btnCopyInvite = document.getElementById('btn-copy-invite-code');
+  if (btnCopyInvite) {
+    btnCopyInvite.title = n.isJointActive
+      ? 'Salin Kode Dompet Bersama'
+      : 'Salin Kode Undangan untuk Mengajak Pasangan';
+  }
+
+  // Hero Greeting / Joint Context
+  setText('hero-workspace-badge-text', n.heroBadge);
+  setText('hero-workspace-title', n.heroTitle);
+  setText('hero-workspace-subtitle', n.heroSubtitle);
+
+  // Metric Cards & Analytical Sections
+  setText('label-kas-subtitle', n.kasSubtitle);
+  setText('label-tabungan-title', n.tabunganTitle);
+  setText('label-tabungan-subtitle', n.tabunganSubtitle);
+  setText('label-aset-title', n.asetTitle);
+  setText('label-komposisi-title', n.komposisiTitle);
+  setText('label-komposisi-subtitle', n.komposisiSubtitle);
+  setText('label-debt-widget-title', n.debtWidgetTitle);
+  setText('label-kategori-subtitle', n.kategoriSubtitle);
+  setText('label-transaksi-title', n.transaksiTitle);
+  setText('label-transaksi-subtitle', n.transaksiSubtitle);
+
+  // Modal 1: Pemasukan
+  setText('modal-in-title', n.modalInTitle);
+  setText('label-alokasi-tabungan', n.modalInTabunganLabel);
+  const inPocket = document.getElementById('pemasukan-kantong')?.value || 'kas';
+  setText('pemasukan-kantong-hint', inPocket === 'kas' ? n.modalInKasHint : n.modalInTabunganHint);
+  const inputKetIn = document.getElementById('pemasukan-keterangan');
+  if (inputKetIn) inputKetIn.placeholder = n.modalInPlaceholder;
+
+  // Modal 2: Pengeluaran
+  setText('modal-out-title', n.modalOutTitle);
+  setText('label-out-tabungan', n.modalOutTabunganLabel);
+  const outPocket = document.getElementById('pengeluaran-kantong')?.value || 'kas';
+  setText('pengeluaran-kantong-hint', outPocket === 'kas' ? n.modalOutKasHint : n.modalOutTabunganHint);
+
+  // Modal 3: Pindah Dana
+  setText('label-transfer-kas-to-tab', n.modalTransferKasToTab);
+  setText('label-transfer-tab-to-kas', n.modalTransferTabToKas);
+
+  // Modal 4: Edit Transaksi
+  setText('label-edit-tabungan', n.modalEditTabunganLabel);
+
+  // Modal Onboarding
+  setText(
+    'onboarding-welcome-title',
+    n.isJointActive ? 'Selamat Datang di Dompet Bersama!' : `Halo, ${n.displayName}!`
+  );
+
+  // Update empty-state transaction subtitle if currently rendered
+  const emptySub = document.getElementById('empty-transactions-subtitle');
+  if (emptySub) emptySub.textContent = n.transaksiEmptySubtitle;
+
+  return n;
+}
+
+async function initWorkspaceNarrativeSync(user) {
+  if (!user || typeof resolveWorkspaceMembers !== 'function') return;
+
+  try {
+    const prevJoint = Boolean(currentWorkspaceNarrative?.isJointActive);
+    const ws = await resolveWorkspaceMembers(user);
+    if (ws && Array.isArray(ws.members)) {
+      user.workspaceMembers = ws.members;
+      user.hasPartner = ws.hasPartner;
+      applyWorkspaceNarrative(user, ws.members);
+      if (!prevJoint && ws.hasPartner && !isMasterJointUser(user)) {
+        // Partner already joined before this page load
+        setCurrentUser(user, { skipCloudSync: true });
+      }
+    }
+  } catch (e) {}
+
+  // Realtime watch on public.users for partner joining/leaving the same workspace
+  if (isMasterJointUser(user)) return;
+  const workspaceId = typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId(user) : user.groupId;
+  const client = window.supabaseClient || (typeof window.ensureSupabaseReady === 'function' ? await window.ensureSupabaseReady(3000) : null);
+  if (!client || !workspaceId || workspaceId === 'guest_workspace' || workspaceId === 'admin_workspace') return;
+
+  try {
+    if (workspaceMembersRealtimeChannel) {
+      client.removeChannel(workspaceMembersRealtimeChannel);
+    }
+    workspaceMembersRealtimeChannel = client
+      .channel('ws_members_' + workspaceId)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'users', filter: `workspace_id=eq.${workspaceId}` },
+        async () => {
+          const wasJoint = Boolean(currentWorkspaceNarrative?.isJointActive);
+          const fresh = await resolveWorkspaceMembers(user);
+          if (fresh && Array.isArray(fresh.members)) {
+            user.workspaceMembers = fresh.members;
+            user.hasPartner = fresh.hasPartner;
+            const updated = applyWorkspaceNarrative(user, fresh.members);
+            if (!wasJoint && updated && updated.isJointActive) {
+              showToast(`Pasangan bergabung! Tampilan otomatis diperbarui ke Akun Bersama (${updated.pairLabel}).`, 'success');
+            }
+          }
+        }
+      )
+      .subscribe();
+  } catch (e) {}
+}
 
 document.addEventListener('DOMContentLoaded', () => {
   const user = requireAuth();
@@ -36,12 +166,11 @@ document.addEventListener('DOMContentLoaded', () => {
     return;
   }
 
-  // Populate User Header Info
-  const userNameElem = document.getElementById('user-display-name');
-  const userEmailElem = document.getElementById('user-display-email');
+  // Apply Dynamic Solo vs Partner Narrative Immediately (Zero Flicker)
+  applyWorkspaceNarrative(user);
 
-  if (userNameElem) userNameElem.textContent = user.nama || 'Iwan & Wadda (Akun Bersama)';
-  if (userEmailElem) userEmailElem.textContent = user.email || 'bersama@saldoku.id';
+  // Refresh & Subscribe to Workspace Member Changes (Auto-upgrade to Joint when partner joins)
+  initWorkspaceNarrativeSync(user);
 
   // Apply Modular Feature Flags for this user
   applyDashboardFeatureFlags(user);
@@ -99,10 +228,13 @@ function setupInviteCodeHeader(user) {
 
     btnCopyInvite.onclick = (e) => {
       e.preventDefault();
+      const copyToast = currentWorkspaceNarrative && currentWorkspaceNarrative.isJointActive
+        ? `Kode Dompet Bersama [${inviteCode}] berhasil disalin.`
+        : `Kode Undangan [${inviteCode}] disalin! Bagikan ke pasangan Anda agar otomatis terhubung sebagai Akun Bersama.`;
       navigator.clipboard.writeText(inviteCode).then(() => {
-        showToast(`Kode Pasangan [${inviteCode}] disalin! Bagikan ke pasangan Anda untuk mengelola kas bersama.`, 'success');
+        showToast(copyToast, 'success');
       }).catch(() => {
-        showToast(`Kode Pasangan Anda: ${inviteCode}`, 'info');
+        showToast(`Kode Undangan Anda: ${inviteCode}`, 'info');
       });
     };
   } else {
@@ -826,6 +958,9 @@ function renderDashboardTransactions(allList) {
   }
 
   if (filtered.length === 0) {
+    const emptySubtitle = currentWorkspaceNarrative
+      ? currentWorkspaceNarrative.transaksiEmptySubtitle
+      : 'Catatan mutasi kas dan simpanan Anda akan tampil di sini.';
     container.innerHTML = `
       <div class="text-center py-10 text-slate-400">
         <div class="w-12 h-12 rounded-xl bg-slate-900 border border-slate-800 text-slate-500 mx-auto flex items-center justify-center mb-2.5">
@@ -834,7 +969,7 @@ function renderDashboardTransactions(allList) {
           </svg>
         </div>
         <p class="text-xs font-semibold text-slate-300">Belum ada riwayat transaksi${activeCategoryFilter ? ' untuk kategori ini' : ''}</p>
-        <p class="text-[11px] text-slate-500 mt-0.5">Catatan mutasi kas dan simpanan bersama akan tampil di sini.</p>
+        <p id="empty-transactions-subtitle" class="text-[11px] text-slate-500 mt-0.5">${emptySubtitle}</p>
       </div>
     `;
     return;
@@ -924,7 +1059,10 @@ function renderDashboardTransactions(allList) {
     btn.addEventListener('click', async () => {
       const id = btn.getAttribute('data-del-id');
       const type = btn.getAttribute('data-del-type');
-      if (confirm('Hapus transaksi bersama ini?')) {
+      const confirmMsg = currentWorkspaceNarrative
+        ? currentWorkspaceNarrative.confirmDeleteText
+        : 'Hapus transaksi ini?';
+      if (confirm(confirmMsg)) {
         await deleteTransactionItem(id, type);
         showToast('Transaksi berhasil dihapus.', 'info');
         loadDashboardMetrics();
@@ -950,7 +1088,7 @@ function initDashboardModals(user) {
   }
 
   // ------------------------------------------------------------------------
-  // MODAL 1: CATAT PEMASUKAN BERSAMA
+  // MODAL 1: CATAT PEMASUKAN
   // ------------------------------------------------------------------------
   const btnOpenPemasukan = document.getElementById('btn-open-modal-pemasukan');
   const btnClosePemasukan = document.getElementById('btn-close-modal-pemasukan');
@@ -988,13 +1126,21 @@ function initDashboardModals(user) {
       btnAlokasiTabungan.className = 'py-2.5 px-3 rounded-xl border border-slate-700 bg-[#080d1a] text-slate-400 text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer';
       btnAlokasiKas.querySelector('span').className = 'w-2 h-2 rounded-full bg-cyan-400';
       btnAlokasiTabungan.querySelector('span').className = 'w-2 h-2 rounded-full bg-slate-600';
-      if (hintPemasukan) hintPemasukan.textContent = 'Dana masuk langsung menambah Kas Siap Pakai bersama.';
+      if (hintPemasukan) {
+        hintPemasukan.textContent = currentWorkspaceNarrative
+          ? currentWorkspaceNarrative.modalInKasHint
+          : 'Dana masuk langsung menambah Kas Siap Pakai Anda.';
+      }
     } else {
       btnAlokasiTabungan.className = 'py-2.5 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/20 text-emerald-300 text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer';
       btnAlokasiKas.className = 'py-2.5 px-3 rounded-xl border border-slate-700 bg-[#080d1a] text-slate-400 text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer';
       btnAlokasiTabungan.querySelector('span').className = 'w-2 h-2 rounded-full bg-emerald-400';
       btnAlokasiKas.querySelector('span').className = 'w-2 h-2 rounded-full bg-slate-600';
-      if (hintPemasukan) hintPemasukan.textContent = 'Dana masuk langsung dialokasikan ke Tabungan Bersama aman.';
+      if (hintPemasukan) {
+        hintPemasukan.textContent = currentWorkspaceNarrative
+          ? currentWorkspaceNarrative.modalInTabunganHint
+          : 'Dana masuk langsung dialokasikan ke Tabungan aman Anda.';
+      }
     }
   }
 
@@ -1036,7 +1182,9 @@ function initDashboardModals(user) {
     formPemasukan.addEventListener('submit', async (e) => {
       e.preventDefault();
       const nominal = parseRupiah(inputNominalIn.value);
-      const keterangan = inputKeteranganIn.value.trim() || 'Pemasukan Kas Bersama';
+      const defaultNote = currentWorkspaceNarrative ? currentWorkspaceNarrative.modalInDefaultNote : 'Pemasukan Kas';
+      const tabLabel = currentWorkspaceNarrative ? currentWorkspaceNarrative.modalInTabunganLabel : 'Tabungan';
+      const keterangan = inputKeteranganIn.value.trim() || defaultNote;
       const tanggal = inputTanggalIn.value || getTodayString();
       const kantong = inputKantongIn ? inputKantongIn.value : 'kas';
       const wadah = inputWadahIn ? inputWadahIn.value : 'rekening';
@@ -1047,7 +1195,7 @@ function initDashboardModals(user) {
       }
 
       await addTabunganTransaction(user.uid, nominal, keterangan, tanggal, kantong, wadah);
-      showToast(`Pemasukan ${formatRupiah(nominal)} berhasil dicatat ke ${kantong === 'kas' ? 'Kas Siap Pakai' : 'Tabungan Bersama'}.`, 'success');
+      showToast(`Pemasukan ${formatRupiah(nominal)} berhasil dicatat ke ${kantong === 'kas' ? 'Kas Siap Pakai' : tabLabel}.`, 'success');
 
       formPemasukan.reset();
       inputNominalIn.value = '';
@@ -1060,7 +1208,7 @@ function initDashboardModals(user) {
   }
 
   // ------------------------------------------------------------------------
-  // MODAL 2: CATAT PENGELUARAN BERSAMA
+  // MODAL 2: CATAT PENGELUARAN
   // ------------------------------------------------------------------------
   const btnOpenPengeluaran = document.getElementById('btn-open-modal-pengeluaran');
   const btnClosePengeluaran = document.getElementById('btn-close-modal-pengeluaran');
@@ -1101,13 +1249,21 @@ function initDashboardModals(user) {
       btnOutTabungan.className = 'py-2.5 px-3 rounded-xl border border-slate-700 bg-[#080d1a] text-slate-400 text-xs font-semibold transition-all flex flex-col items-center justify-center gap-0.5 cursor-pointer';
       btnOutKas.querySelector('span span').className = 'w-2 h-2 rounded-full bg-cyan-400';
       btnOutTabungan.querySelector('span span').className = 'w-2 h-2 rounded-full bg-slate-600';
-      if (hintPengeluaran) hintPengeluaran.textContent = 'Pengeluaran bersama dipotong dari Kas Siap Pakai.';
+      if (hintPengeluaran) {
+        hintPengeluaran.textContent = currentWorkspaceNarrative
+          ? currentWorkspaceNarrative.modalOutKasHint
+          : 'Pengeluaran harian dipotong dari Kas Siap Pakai Anda.';
+      }
     } else {
       btnOutTabungan.className = 'py-2.5 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/20 text-emerald-300 text-xs font-bold transition-all flex flex-col items-center justify-center gap-0.5 cursor-pointer';
       btnOutKas.className = 'py-2.5 px-3 rounded-xl border border-slate-700 bg-[#080d1a] text-slate-400 text-xs font-semibold transition-all flex flex-col items-center justify-center gap-0.5 cursor-pointer';
       btnOutTabungan.querySelector('span span').className = 'w-2 h-2 rounded-full bg-emerald-400';
       btnOutKas.querySelector('span span').className = 'w-2 h-2 rounded-full bg-slate-600';
-      if (hintPengeluaran) hintPengeluaran.textContent = 'Pengeluaran besar khusus yang diambil langsung dari Tabungan Bersama.';
+      if (hintPengeluaran) {
+        hintPengeluaran.textContent = currentWorkspaceNarrative
+          ? currentWorkspaceNarrative.modalOutTabunganHint
+          : 'Pengeluaran khusus yang diambil langsung dari Tabungan Anda.';
+      }
     }
     checkDefisitWarning();
   }
@@ -1237,6 +1393,8 @@ function initDashboardModals(user) {
       let keWadah = 'rekening';
       let toastMsg = '';
 
+      const tabLabel = currentWorkspaceNarrative ? currentWorkspaceNarrative.modalInTabunganLabel : 'Tabungan';
+
       if (arah === 'kas_to_tabungan') {
         dariKantong = 'kas';
         keKantong = 'tabungan';
@@ -1246,17 +1404,17 @@ function initDashboardModals(user) {
           showToast(`Saldo Kas Siap Pakai tidak mencukupi untuk transfer!`, 'error');
           return;
         }
-        toastMsg = `Pindah dana ${formatRupiah(nominal)} dari Kas ke Tabungan Bersama berhasil.`;
+        toastMsg = `Pindah dana ${formatRupiah(nominal)} dari Kas ke ${tabLabel} berhasil.`;
       } else if (arah === 'tabungan_to_kas') {
         dariKantong = 'tabungan';
         keKantong = 'kas';
         dariWadah = 'rekening';
         keWadah = 'rekening';
         if (nominal > stats.saldoTabungan) {
-          showToast(`Saldo Tabungan Bersama tidak mencukupi untuk transfer!`, 'error');
+          showToast(`Saldo ${tabLabel} tidak mencukupi untuk transfer!`, 'error');
           return;
         }
-        toastMsg = `Pencairan dana ${formatRupiah(nominal)} dari Tabungan ke Kas berhasil.`;
+        toastMsg = `Pencairan dana ${formatRupiah(nominal)} dari ${tabLabel} ke Kas berhasil.`;
       } else if (arah === 'tarik_tunai') {
         dariKantong = 'kas';
         keKantong = 'kas';
@@ -1380,12 +1538,12 @@ function initDashboardModals(user) {
         selectKategori.value = normCat;
         if (!selectKategori.value) selectKategori.value = 'Lainnya';
       }
-      if (titleElem) titleElem.textContent = 'Edit Pengeluaran Bersama';
+      if (titleElem) titleElem.textContent = currentWorkspaceNarrative ? currentWorkspaceNarrative.modalEditExpenseTitle : 'Edit Pengeluaran';
       if (subTitleElem) subTitleElem.textContent = 'Koreksi rincian pengeluaran dana.';
       if (iconBox) iconBox.className = 'w-8 h-8 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center';
     } else {
       if (boxKategori) boxKategori.classList.add('hidden');
-      if (titleElem) titleElem.textContent = 'Edit Pemasukan Bersama';
+      if (titleElem) titleElem.textContent = currentWorkspaceNarrative ? currentWorkspaceNarrative.modalEditIncomeTitle : 'Edit Pemasukan';
       if (subTitleElem) subTitleElem.textContent = 'Koreksi rincian dana masuk.';
       if (iconBox) iconBox.className = 'w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center';
     }

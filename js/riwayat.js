@@ -60,22 +60,40 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnBack) btnBack.href = dashboardHref;
     if (mobileHome) mobileHome.href = dashboardHref;
 
-    // Header Profile Pill
+    // Header Profile Pill (Adaptive: Personal PIN vs Solo vs Partner Joint)
     const headerAvatar = document.getElementById('header-avatar');
     const headerName = document.getElementById('header-user-name');
     const headerRole = document.getElementById('header-user-role');
 
-    const displayName = currUser.nama || (currUser.memberId === 'iwan' ? 'Iwan' : (currUser.memberId === 'wadda' ? 'Wadda' : (currUser.email ? currUser.email.split('@')[0] : 'Pengguna')));
-    if (headerAvatar) headerAvatar.textContent = (displayName[0] || 'U').toUpperCase();
+    const isPersonalPin = currUser.memberId === 'iwan' || currUser.memberId === 'wadda' || currUser.uid === 'iwan' || currUser.uid === 'wadda' || currUser.role === 'personal';
+    const isAdmin = currUser.role === 'admin' || currUser.role === 'superadmin';
+    const narrative = (!isPersonalPin && !isAdmin && typeof getWorkspaceNarrative === 'function')
+      ? getWorkspaceNarrative(currUser)
+      : null;
+
+    const displayName = narrative
+      ? narrative.displayName
+      : (currUser.nama || (currUser.memberId === 'iwan' ? 'Iwan' : (currUser.memberId === 'wadda' ? 'Wadda' : (currUser.email ? currUser.email.split('@')[0] : 'Pengguna'))));
+    if (headerAvatar) headerAvatar.textContent = narrative ? narrative.avatarInitial : (displayName[0] || 'U').toUpperCase();
     if (headerName) headerName.textContent = displayName;
     if (headerRole) {
-      if (currUser.memberId === 'iwan' || currUser.memberId === 'wadda' || currUser.role === 'personal') {
+      if (isPersonalPin) {
         headerRole.textContent = 'Mode Personal';
-      } else if (currUser.role === 'admin' || currUser.role === 'superadmin') {
+      } else if (isAdmin) {
         headerRole.textContent = 'Administrator';
       } else {
-        headerRole.textContent = 'Akun Bersama';
+        headerRole.textContent = narrative ? narrative.roleLabel : 'Akun Pribadi';
       }
+    }
+
+    // Async refresh partner status from Supabase so role label stays accurate
+    if (!isPersonalPin && !isAdmin && typeof resolveWorkspaceMembers === 'function') {
+      resolveWorkspaceMembers(currUser).then((ws) => {
+        if (ws && Array.isArray(ws.members) && typeof getWorkspaceNarrative === 'function') {
+          const freshNarrative = getWorkspaceNarrative(currUser, ws.members);
+          if (headerRole) headerRole.textContent = freshNarrative.roleLabel;
+        }
+      }).catch(() => {});
     }
   }
 

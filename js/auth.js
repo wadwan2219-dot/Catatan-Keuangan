@@ -75,7 +75,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const code = String(err?.code || err?.error_code || '').toLowerCase();
 
     if (code === 'user_already_exists' || msg.includes('already registered') || msg.includes('already exists')) {
-      return 'Email ini sudah terdaftar. Silakan masuk di tab Akun Bersama.';
+      return 'Email ini sudah terdaftar. Silakan masuk di tab Masuk.';
     }
     if (code === 'email_not_confirmed' || msg.includes('email not confirmed')) {
       return 'Email belum diverifikasi. Cek kotak masuk/Spam atau kirim ulang tautan verifikasi.';
@@ -513,7 +513,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Detect Supabase silent duplicate email response (empty identities array when Confirm Email is ON)
         if (Array.isArray(sbUser.identities) && sbUser.identities.length === 0) {
           setRegisterLoading(false);
-          showToast('Email ini sudah terdaftar. Silakan masuk di tab Akun Bersama.', 'error');
+          showToast('Email ini sudah terdaftar. Silakan masuk di tab Masuk.', 'error');
           showLoginTab(email);
           return;
         }
@@ -529,6 +529,13 @@ document.addEventListener('DOMContentLoaded', () => {
           is_onboarded: false
         };
 
+        const initialMembers = workspaceRes.partnerName
+          ? [
+              { id: 'partner', nama: workspaceRes.partnerName, email: '' },
+              { id: sbUser.id, nama: nama, email: email }
+            ]
+          : [{ id: sbUser.id, nama: nama, email: email }];
+
         const userData = {
           uid: sbUser.id,
           email: email,
@@ -536,6 +543,8 @@ document.addEventListener('DOMContentLoaded', () => {
           role: 'user',
           status: 'active',
           isJoint: true,
+          hasPartner: Boolean(workspaceRes.partnerName),
+          workspaceMembers: initialMembers,
           groupId: finalWorkspaceId,
           memberId: 'bersama',
           inviteCode: workspaceRes.inviteCode,
@@ -660,6 +669,17 @@ document.addEventListener('DOMContentLoaded', () => {
               await window.syncUserToSupabaseCloud(userObj);
             }
 
+            // Pre-resolve workspace members (solo vs partner) so dashboard renders without flicker
+            if (typeof window.resolveWorkspaceMembers === 'function') {
+              try {
+                const ws = await window.resolveWorkspaceMembers(userObj);
+                if (ws && Array.isArray(ws.members)) {
+                  userObj.workspaceMembers = ws.members;
+                  userObj.hasPartner = ws.hasPartner;
+                }
+              } catch (e) {}
+            }
+
             setCurrentUser(userObj, { skipCloudSync: true });
             showToast('Autentikasi berhasil. Membuka Dashboard.', 'success');
             setTimeout(() => { window.location.href = 'dashboard.html'; }, 500);
@@ -734,8 +754,17 @@ document.addEventListener('DOMContentLoaded', () => {
           }
 
           await window.syncUserToSupabaseCloud(userObj);
+          if (typeof window.resolveWorkspaceMembers === 'function') {
+            try {
+              const ws = await window.resolveWorkspaceMembers(userObj);
+              if (ws && Array.isArray(ws.members)) {
+                userObj.workspaceMembers = ws.members;
+                userObj.hasPartner = ws.hasPartner;
+              }
+            } catch (e) {}
+          }
           setCurrentUser(userObj, { skipCloudSync: true });
-          showToast('Autentikasi berhasil. Membuka Akun Bersama.', 'success');
+          showToast(isMasterPartner ? 'Autentikasi berhasil. Membuka Akun Bersama.' : 'Autentikasi berhasil. Membuka Dashboard.', 'success');
           setTimeout(() => { window.location.href = 'dashboard.html'; }, 500);
           return;
         } catch (fbErr) {

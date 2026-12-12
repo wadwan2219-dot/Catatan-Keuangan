@@ -1,10 +1,10 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="id" class="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SaldoKu - Dashboard Akun Bersama</title>
-  <meta name="description" content="Dashboard manajemen kas bersama, simpanan keluarga, dan posisi hutang bersih Iwan & Wadda.">
+  <title>SaldoKu - Dashboard Keuangan</title>
+  <meta name="description" content="Dashboard manajemen kas, tabungan, dan pencatatan pengeluaran SaldoKu.">
   
   <!-- Tailwind CSS via CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -61,17 +61,17 @@
           <svg class="w-3.5 h-3.5 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
           </svg>
-          <span class="text-[10px] text-slate-400 hidden lg:inline">Kode Pasangan:</span>
+          <span id="label-invite-code-prefix" class="text-[10px] text-slate-400 hidden lg:inline">Undang Pasangan:</span>
           <span id="display-invite-code" class="font-mono font-bold tracking-wider text-emerald-200">SLD-XXXX</span>
         </button>
 
         <a href="profil.html" title="Buka Profil & Pengaturan" class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0e172e] border border-blue-500/30 hover:border-blue-400 transition-all cursor-pointer">
-          <div class="w-6 h-6 rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-xs font-black flex items-center justify-center">
-            B
+          <div id="user-avatar-initial" class="w-6 h-6 rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-xs font-black flex items-center justify-center">
+            U
           </div>
           <div class="hidden sm:block text-left">
-            <p id="user-display-name" class="text-xs font-bold text-blue-300 leading-tight">Akun Bersama</p>
-            <p id="user-display-email" class="text-[10px] text-slate-400 leading-tight">Iwan & Wadda</p>
+            <p id="user-display-name" class="text-xs font-bold text-blue-300 leading-tight">Pengguna</p>
+            <p id="user-display-email" class="text-[10px] text-slate-400 leading-tight">Dompet Keuangan</p>
           </div>
         </a>
         <button id="btn-logout" title="Keluar Akun" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 transition-all text-xs font-semibold cursor-pointer">
@@ -113,12 +113,12 @@
     <!-- Header & Action Triggers -->
     <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
       <div>
-        <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-blue-500/10 border border-blue-500/25 text-blue-400 text-xs font-semibold mb-2">
-          <span class="w-2 h-2 rounded-full bg-blue-400 shadow-sm shadow-blue-400/50"></span>
-          Akun Bersama (Iwan & Wadda)
+        <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-blue-500/10 border border-blue-500/25 text-blue-400 text-xs font-semibold mb-2 max-w-full">
+          <span class="w-2 h-2 rounded-full bg-blue-400 shadow-sm shadow-blue-400/50 shrink-0"></span>
+          <span id="hero-workspace-badge-text" class="truncate">Dompet Pribadi</span>
         </div>
-        <h1 class="text-2xl sm:text-3xl font-black text-white tracking-tight">Manajemen Kas Bersama</h1>
-        <p class="text-xs sm:text-sm text-slate-400 mt-1">Pencatatan kas operasional bersama, simpanan bersama, dan pos pengeluaran keluarga.</p>
+        <h1 id="hero-workspace-title" class="text-2xl sm:text-3xl font-black text-white tracking-tight">Halo, Pengguna</h1>
+        <p id="hero-workspace-subtitle" class="text-xs sm:text-sm text-slate-400 mt-1">Kelola kas harian, tabungan pribadi, dan catatan pengeluaran Anda dengan rapi.</p>
       </div>
 
       <!-- Quick Action Buttons (Opens Direct Modals) -->
@@ -141,7 +141,7 @@
           <span>Catat Pengeluaran</span>
         </button>
 
-        <!-- Button: â‡„ Pindah Dana -->
+        <!-- Button: ⇄ Pindah Dana -->
         <button id="btn-open-modal-transfer" type="button" 
                 class="px-3.5 py-2.5 rounded-xl bg-[#0e172e] hover:bg-[#142244] border border-blue-500/30 text-blue-300 text-xs font-bold transition-all flex items-center gap-2 cursor-pointer transform active:scale-95">
           <svg class="w-4 h-4 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -155,7 +155,7 @@
     <!-- 4 MAIN METRIC CARDS (Dual-Pocket Architecture) -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       
-      <!-- Card 1: KAS SIAP PAKAI BERSAMA -->
+      <!-- Card 1: KAS SIAP PAKAI -->
       <div class="rounded-2xl p-5 bg-[#0c1427] border border-cyan-500/30 shadow-lg relative overflow-hidden flex flex-col justify-between">
         <div class="absolute -right-6 -top-6 w-24 h-24 bg-cyan-500/10 rounded-full blur-xl"></div>
         <div>
@@ -171,7 +171,7 @@
             Rp 0
           </h2>
           <div class="flex items-center justify-between text-[11px] text-slate-400 mt-2">
-            <span>Kas operasional bersama</span>
+            <span id="label-kas-subtitle">Kas operasional harian Anda</span>
             <span id="badge-status-kas" class="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-300">Siap Pakai</span>
           </div>
           <!-- Sub-breakdown Bank vs Tunai -->
@@ -180,7 +180,7 @@
               <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 flex-shrink-0"></span>
               Bank: <span id="sub-kas-rekening" class="text-slate-200 font-semibold whitespace-nowrap">Rp 0</span>
             </span>
-            <span class="text-slate-700">â€¢</span>
+            <span class="text-slate-700">•</span>
             <span class="inline-flex items-center gap-1.5 text-slate-400 whitespace-nowrap">
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0"></span>
               Tunai: <span id="sub-kas-tunai" class="text-slate-200 font-semibold whitespace-nowrap">Rp 0</span>
@@ -189,12 +189,12 @@
         </div>
       </div>
 
-      <!-- Card 2: TABUNGAN BERSAMA -->
+      <!-- Card 2: TABUNGAN -->
       <div class="rounded-2xl p-5 bg-[#0c1427] border border-emerald-500/30 shadow-lg relative overflow-hidden flex flex-col justify-between">
         <div class="absolute -right-6 -top-6 w-24 h-24 bg-emerald-500/10 rounded-full blur-xl"></div>
         <div>
           <div class="flex items-center justify-between mb-2.5">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Tabungan Bersama</span>
+            <span id="label-tabungan-title" class="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Tabungan Pribadi</span>
             <div class="w-8 h-8 rounded-lg bg-emerald-500/15 text-emerald-400 flex items-center justify-center">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -205,7 +205,7 @@
             Rp 0
           </h2>
           <div class="flex items-center justify-between text-[11px] text-slate-400 mt-2">
-            <span>Simpanan jangka panjang</span>
+            <span id="label-tabungan-subtitle">Simpanan jangka panjang Anda</span>
             <span id="badge-status-tabungan" class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300">Tersimpan</span>
           </div>
           <!-- Sub-breakdown Bank vs Tunai -->
@@ -214,7 +214,7 @@
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0"></span>
               Bank: <span id="sub-tabungan-rekening" class="text-slate-200 font-semibold whitespace-nowrap">Rp 0</span>
             </span>
-            <span class="text-slate-700">â€¢</span>
+            <span class="text-slate-700">•</span>
             <span class="inline-flex items-center gap-1.5 text-slate-400 whitespace-nowrap">
               <span class="w-1.5 h-1.5 rounded-full bg-teal-400 flex-shrink-0"></span>
               Tunai: <span id="sub-tabungan-tunai" class="text-slate-200 font-semibold whitespace-nowrap">Rp 0</span>
@@ -223,12 +223,12 @@
         </div>
       </div>
 
-      <!-- Card 3: TOTAL ASET BERSAMA -->
+      <!-- Card 3: TOTAL ASET -->
       <div class="rounded-2xl p-5 bg-[#0c1427] border border-blue-500/30 shadow-lg relative overflow-hidden flex flex-col justify-between">
         <div class="absolute -right-6 -top-6 w-24 h-24 bg-blue-500/10 rounded-full blur-xl"></div>
         <div>
           <div class="flex items-center justify-between mb-2.5">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-blue-300">Total Aset Bersama</span>
+            <span id="label-aset-title" class="text-[11px] font-bold uppercase tracking-wider text-blue-300">Total Aset Anda</span>
             <div class="w-8 h-8 rounded-lg bg-blue-500/15 text-blue-400 flex items-center justify-center">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
@@ -248,7 +248,7 @@
               <span class="w-1.5 h-1.5 rounded-full bg-blue-400 flex-shrink-0"></span>
               Bank: <span id="sub-total-rekening" class="text-slate-200 font-semibold whitespace-nowrap">Rp 0</span>
             </span>
-            <span class="text-slate-700">â€¢</span>
+            <span class="text-slate-700">•</span>
             <span class="inline-flex items-center gap-1.5 text-slate-400 whitespace-nowrap">
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0"></span>
               Tunai: <span id="sub-total-tunai" class="text-slate-200 font-semibold whitespace-nowrap">Rp 0</span>
@@ -257,7 +257,7 @@
         </div>
       </div>
 
-      <!-- Card 4: TOTAL PENGELUARAN BERSAMA -->
+      <!-- Card 4: TOTAL PENGELUARAN -->
       <div class="rounded-2xl p-5 bg-[#0c1427] border border-rose-500/30 shadow-lg relative overflow-hidden flex flex-col justify-between">
         <div class="absolute -right-6 -top-6 w-24 h-24 bg-rose-500/10 rounded-full blur-xl"></div>
         <div>
@@ -273,7 +273,7 @@
             Rp 0
           </h2>
           <p class="text-[11px] text-slate-400 mt-2" id="val-pengeluaran-detail">
-            Kas: Rp 0 â€¢ Tabungan: Rp 0
+            Kas: Rp 0 • Tabungan: Rp 0
           </p>
         </div>
       </div>
@@ -284,8 +284,8 @@
     <div class="rounded-2xl p-5 bg-[#0c1427] border border-slate-800/80">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5">
         <div>
-          <span class="text-xs font-bold text-white tracking-wide">Komposisi Dana Bersama</span>
-          <p class="text-[11px] text-slate-400">Perbandingan alokasi Kas Siap Pakai vs Tabungan Bersama.</p>
+          <span id="label-komposisi-title" class="text-xs font-bold text-white tracking-wide">Komposisi Dana Anda</span>
+          <p id="label-komposisi-subtitle" class="text-[11px] text-slate-400">Perbandingan alokasi Kas Siap Pakai vs Tabungan Pribadi.</p>
         </div>
         <div class="flex items-center gap-4 text-xs font-semibold">
           <span class="flex items-center gap-1.5 text-cyan-400 font-mono">
@@ -304,7 +304,7 @@
       </div>
     </div>
 
-    <!-- NET DEBT WIDGET CARD (EXCLUSIVE TO AKUN BERSAMA) -->
+    <!-- NET DEBT WIDGET CARD (PARTNER WORKSPACE) -->
     <div data-debt-feature="true" class="rounded-2xl p-5 bg-[#0c1427] border border-indigo-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div class="flex items-center gap-3.5">
         <div class="w-11 h-11 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 flex-shrink-0">
@@ -314,7 +314,7 @@
         </div>
         <div>
           <div class="flex items-center gap-2">
-            <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Posisi Hutang Bersih (Iwan â‡„ Wadda)</span>
+            <span id="label-debt-widget-title" class="text-xs font-bold uppercase tracking-wider text-slate-400">Posisi Hutang Bersih</span>
             <span id="badge-dashboard-debt" class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-slate-400 border border-slate-700">
               Memuat...
             </span>
@@ -327,7 +327,7 @@
       <div class="flex items-center gap-2 sm:self-center">
         <a href="hutang.html" class="px-4 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-xs font-semibold text-indigo-300 hover:text-white transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer">
           <span>Kelola Hutang</span>
-          <span>â†’</span>
+          <span>→</span>
         </a>
       </div>
     </div>
@@ -346,7 +346,7 @@
             Analisis Pos Pengeluaran
           </div>
           <h3 class="text-base sm:text-lg font-bold text-white tracking-tight">Pengeluaran per Kategori</h3>
-          <p class="text-xs text-slate-400 mt-0.5">Rincian pemakaian dana bersama (Bensin, Makanan, Tagihan, Belanja, dll).</p>
+          <p id="label-kategori-subtitle" class="text-xs text-slate-400 mt-0.5">Rincian pemakaian dana Anda (Bensin, Makanan, Tagihan, Belanja, dll).</p>
         </div>
 
         <!-- Period Selector & Quick Total Badge -->
@@ -411,8 +411,8 @@
     <div class="rounded-2xl p-5 sm:p-6 bg-[#0c1427] border border-slate-800/80 space-y-4">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h3 class="text-base font-bold text-white">Aktivitas Transaksi Bersama</h3>
-          <p class="text-xs text-slate-400 mt-0.5">Daftar mutasi arus kas siap pakai dan tabungan bersama.</p>
+          <h3 id="label-transaksi-title" class="text-base font-bold text-white">Aktivitas Transaksi Anda</h3>
+          <p id="label-transaksi-subtitle" class="text-xs text-slate-400 mt-0.5">Daftar mutasi arus kas siap pakai dan tabungan Anda.</p>
         </div>
 
         <!-- Filter Chips: Semua / Kas Siap Pakai / Tabungan -->
@@ -465,7 +465,7 @@
             </svg>
           </div>
           <div>
-            <h3 class="text-sm font-bold text-white">Catat Pemasukan Bersama</h3>
+            <h3 id="modal-in-title" class="text-sm font-bold text-white">Catat Pemasukan</h3>
             <p class="text-[11px] text-slate-400">Pilih kantong tujuan dana yang masuk.</p>
           </div>
         </div>
@@ -491,11 +491,11 @@
             <button type="button" id="btn-alokasi-tabungan" 
                     class="py-2.5 px-3 rounded-xl border border-slate-700 bg-[#080d1a] text-slate-400 text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer">
               <span class="w-2 h-2 rounded-full bg-slate-600"></span>
-              Tabungan Bersama
+              <span id="label-alokasi-tabungan">Tabungan</span>
             </button>
           </div>
           <input type="hidden" id="pemasukan-kantong" value="kas">
-          <p id="pemasukan-kantong-hint" class="text-[11px] text-cyan-400/90 mt-1">Dana masuk langsung menambah Kas Siap Pakai bersama.</p>
+          <p id="pemasukan-kantong-hint" class="text-[11px] text-cyan-400/90 mt-1">Dana masuk langsung menambah Kas Siap Pakai Anda.</p>
         </div>
 
         <!-- Pilihan Bentuk Wadah (Rekening Bank vs Uang Tunai) -->
@@ -538,7 +538,7 @@
         <!-- Keterangan -->
         <div>
           <label for="pemasukan-keterangan" class="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">Sumber / Keterangan</label>
-          <input type="text" id="pemasukan-keterangan" placeholder="Contoh: Iuran bersama, pembagian kas, tabungan bulanan"
+          <input type="text" id="pemasukan-keterangan" placeholder="Contoh: Gaji, uang saku, pemasukan harian, bonus"
                  class="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1a] border border-slate-700 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-all">
         </div>
 
@@ -573,7 +573,7 @@
             </svg>
           </div>
           <div>
-            <h3 class="text-sm font-bold text-white">Catat Pengeluaran Bersama</h3>
+            <h3 id="modal-out-title" class="text-sm font-bold text-white">Catat Pengeluaran</h3>
             <p class="text-[11px] text-slate-400">Pilih kantong dan pos alokasi dana keluar.</p>
           </div>
         </div>
@@ -603,13 +603,13 @@
                     class="py-2.5 px-3 rounded-xl border border-slate-700 bg-[#080d1a] text-slate-400 text-xs font-semibold transition-all flex flex-col items-center justify-center gap-0.5 cursor-pointer">
               <span class="flex items-center gap-1.5">
                 <span class="w-2 h-2 rounded-full bg-slate-600"></span>
-                Tabungan Bersama
+                <span id="label-out-tabungan">Tabungan</span>
               </span>
               <span id="label-avail-tabungan" class="text-[10px] text-slate-500 font-mono">Sisa: Rp 0</span>
             </button>
           </div>
           <input type="hidden" id="pengeluaran-kantong" value="kas">
-          <p id="pengeluaran-kantong-hint" class="text-[11px] text-cyan-400/90 mt-1">Pengeluaran harian dipotong dari Kas Siap Pakai bersama.</p>
+          <p id="pengeluaran-kantong-hint" class="text-[11px] text-cyan-400/90 mt-1">Pengeluaran harian dipotong dari Kas Siap Pakai Anda.</p>
         </div>
 
         <!-- Pilihan Metode Pembayaran (Wadah Dana) -->
@@ -637,7 +637,7 @@
         <!-- Nama Barang / Keperluan -->
         <div>
           <label for="pengeluaran-nama" class="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">Nama Barang / Keperluan *</label>
-          <input type="text" id="pengeluaran-nama" required placeholder="Contoh: Belanja dapur, listrik, beras, biaya rumah"
+          <input type="text" id="pengeluaran-nama" required placeholder="Contoh: Makan siang, bensin, listrik, belanja kebutuhan"
                  class="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1a] border border-slate-700 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-rose-500 transition-all">
         </div>
 
@@ -745,7 +745,7 @@
             <div class="flex items-center gap-3">
               <input type="radio" name="arah-transfer" value="kas_to_tabungan" checked class="text-blue-500 focus:ring-0">
               <div>
-                <span class="text-xs font-bold text-white block">Kas Siap Pakai âž” Tabungan Bersama</span>
+                <span id="label-transfer-kas-to-tab" class="text-xs font-bold text-white block">Kas Siap Pakai → Tabungan</span>
                 <span class="text-[10px] text-slate-400">Sisihkan sisa kas ke tabungan aman</span>
               </div>
             </div>
@@ -756,7 +756,7 @@
             <div class="flex items-center gap-3">
               <input type="radio" name="arah-transfer" value="tabungan_to_kas" class="text-blue-500 focus:ring-0">
               <div>
-                <span class="text-xs font-bold text-white block">Tabungan Bersama âž” Kas Siap Pakai</span>
+                <span id="label-transfer-tab-to-kas" class="text-xs font-bold text-white block">Tabungan → Kas Siap Pakai</span>
                 <span class="text-[10px] text-slate-400">Cairkan tabungan untuk kebutuhan operasional</span>
               </div>
             </div>
@@ -767,7 +767,7 @@
             <div class="flex items-center gap-3">
               <input type="radio" name="arah-transfer" value="tarik_tunai" class="text-blue-500 focus:ring-0">
               <div>
-                <span class="text-xs font-bold text-white block">Tarik Tunai ATM (Bank âž” Tunai Fisik)</span>
+                <span class="text-xs font-bold text-white block">Tarik Tunai ATM (Bank → Tunai Fisik)</span>
                 <span class="text-[10px] text-slate-400">Ambil uang dari rekening bank ke dompet</span>
               </div>
             </div>
@@ -778,7 +778,7 @@
             <div class="flex items-center gap-3">
               <input type="radio" name="arah-transfer" value="setor_tunai" class="text-blue-500 focus:ring-0">
               <div>
-                <span class="text-xs font-bold text-white block">Setor Tunai (Tunai Fisik âž” Bank)</span>
+                <span class="text-xs font-bold text-white block">Setor Tunai (Tunai Fisik → Bank)</span>
                 <span class="text-[10px] text-slate-400">Setorkan uang cash ke rekening bank</span>
               </div>
             </div>
@@ -866,7 +866,7 @@
             <button type="button" id="btn-edit-kantong-tabungan" 
                     class="py-2.5 px-3 rounded-xl border border-slate-700 bg-[#080d1a] text-slate-400 text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer">
               <span class="w-2 h-2 rounded-full bg-slate-600"></span>
-              Tabungan Bersama
+              <span id="label-edit-tabungan">Tabungan</span>
             </button>
           </div>
           <input type="hidden" id="edit-kantong" value="kas">
@@ -927,6 +927,8 @@
         </div>
       </form>
     </div>
+  </div>
+
   <!-- Modal: Wizard Setup Saldo Awal (Onboarding untuk Pengguna Baru) -->
   <div id="modal-onboarding" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md hidden flex items-center justify-center p-4">
     <div class="bg-[#0f172a] border border-blue-500/30 w-full max-w-md rounded-2xl p-6 shadow-2xl relative overflow-hidden">
@@ -943,7 +945,7 @@
           </svg>
         </div>
         <div>
-          <h3 class="text-base font-black text-white tracking-tight">Selamat Datang di SaldoKu!</h3>
+          <h3 id="onboarding-welcome-title" class="text-base font-black text-white tracking-tight">Selamat Datang di SaldoKu!</h3>
           <p class="text-xs text-slate-400">Atur saldo awal dompet Anda agar pencatatan langsung akurat.</p>
         </div>
       </div>
@@ -978,10 +980,10 @@
         <!-- Info Card: Invite Code Preview -->
         <div id="onboarding-invite-info" class="p-3 rounded-xl bg-[#080d1a]/80 border border-slate-800 text-xs space-y-1">
           <div class="flex items-center justify-between">
-            <span class="text-slate-400 text-[11px]">Kode Pasangan Dompet Anda:</span>
+            <span class="text-slate-400 text-[11px]">Kode Undangan Pasangan (Opsional):</span>
             <span id="onboarding-invite-code-display" class="font-mono font-bold text-emerald-300 tracking-wider">SLD-XXXX</span>
           </div>
-          <p class="text-[10px] text-slate-400 leading-relaxed">Pasangan Anda dapat menggunakan kode ini saat mendaftar untuk berbagi dompet kas bersama.</p>
+          <p class="text-[10px] text-slate-400 leading-relaxed">Ingin mengelola kas bersama pasangan nanti? Bagikan kode ini saat pasangan mendaftar agar otomatis terhubung.</p>
         </div>
 
         <!-- Submit Buttons -->
@@ -999,12 +1001,12 @@
 
   <!-- JavaScript Modules -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="js/supabase-config.js?v=2.8.1"></script>
-  <script src="js/firebase-config.js?v=2.8.1"></script>
-  <script src="js/common.js?v=2.8.1"></script>
-  <script src="js/admin-service.js?v=2.8.1"></script>
-  <script src="js/debt-engine.js?v=2.8.1"></script>
-  <script src="js/debt-service.js?v=2.8.1"></script>
-  <script src="js/dashboard.js?v=2.8.1"></script>
+  <script src="js/supabase-config.js?v=2.8.2"></script>
+  <script src="js/firebase-config.js?v=2.8.2"></script>
+  <script src="js/common.js?v=2.8.2"></script>
+  <script src="js/admin-service.js?v=2.8.2"></script>
+  <script src="js/debt-engine.js?v=2.8.2"></script>
+  <script src="js/debt-service.js?v=2.8.2"></script>
+  <script src="js/dashboard.js?v=2.8.2"></script>
 </body>
 </html>
